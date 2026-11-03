@@ -1,0 +1,14 @@
+{
+  "date": "2026-10-22",
+  "algorithm": "BreezySLAM RMHC_SLAM",
+  "condition": "supervised XGO turn(-5, runtime=1.0)",
+  "frames": 100,
+  "estimated_final_pose": {
+    "x_m": 0.01,
+    "y_m": 0.0006,
+    "yaw_deg": -0.004
+  },
+  "max_yaw_step_deg": 0.067,
+  "user_observation": "no turn; stable stop; no anomaly",
+  "xgolib_encoding": {"turn_speed_minus5_byte": 121, "zero_byte": 127}
+}

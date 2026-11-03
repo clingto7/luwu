@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>机器狗导航台</title>
+  <style>
+    :root{color-scheme:dark;--bg:#10151d;--panel:#191f2a;--panel2:#202836;--line:#303a49;--ink:#e8edf4;--muted:#98a5b7;--green:#54d6ad;--blue:#77aaff;--amber:#e5b86f;--red:#ff827e;--cell:#171e28;--blocked:#687386}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,"Noto Sans SC",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+    button,input{font:inherit}button{border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--ink);padding:8px 11px;cursor:pointer}button:hover{border-color:var(--blue)}button:disabled{opacity:.42;cursor:not-allowed}input{width:100%;border:1px solid var(--line);border-radius:4px;background:#121923;color:var(--ink);padding:7px 8px}input[type=checkbox]{width:auto;accent-color:var(--green)}
+    header{height:60px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px;background:#141a23}header strong{font-size:16px;letter-spacing:.02em}header .tag{font:11px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);padding:4px 7px;border-radius:4px}
+    main{display:grid;grid-template-columns:minmax(480px,1fr) 350px;gap:14px;padding:14px;max-width:1500px;margin:auto;min-height:calc(100vh - 60px)}
+    .map-panel,.side section{background:var(--panel);border:1px solid var(--line);border-radius:6px}.map-panel{position:sticky;top:74px;align-self:start;height:calc(100vh - 88px);min-height:560px;display:flex;flex-direction:column;overflow:hidden}.map-head{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}.map-head h1{margin:0;font-size:15px}.mode-tabs{display:flex;gap:6px}.mode-tabs button{padding:5px 8px;font-size:12px}.mode-tabs button.active{border-color:var(--green);color:var(--green)}
+    .canvas-wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:16px;background:#121822}canvas{display:block;width:min(100%,calc(100vh - 220px));height:auto;max-height:calc(100vh - 220px);object-fit:contain;touch-action:none;cursor:crosshair}.map-foot{display:flex;justify-content:space-between;padding:9px 14px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
+    .side{display:flex;flex-direction:column;gap:10px}.side section{padding:12px}.side h2{font-size:13px;margin:0 0 10px;color:#cad3e0}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.field label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}.small{font-size:11px;color:var(--muted)}.row{display:flex;align-items:center;gap:8px;margin-top:8px}.row>*{flex:1}.row.tight>*{flex:initial}.wide{width:100%;margin-top:8px}.primary{background:#17382f;border-color:#2b705c;color:#b4f4df}.danger{background:#3b2024;border-color:#784147;color:#ffc4c0}.status{display:flex;gap:7px;align-items:center;color:var(--muted);font-size:12px}.dot{width:8px;height:8px;border-radius:50%;background:#647084}.dot.on{background:var(--green)}.dot.warn{background:var(--amber)}.metric{font:12px ui-monospace,monospace;color:var(--green)}.banner{background:#202b39;border-left:3px solid var(--blue);padding:8px 9px;color:#bac8db;font-size:11px;margin-top:9px}.warning{border-left-color:var(--amber)}.readout{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:9px}.readout div{border:1px solid var(--line);border-radius:4px;padding:6px}.readout label{font-size:10px;display:block;color:var(--muted)}.readout b{font:12px ui-monospace,monospace}
+    .check{display:flex;gap:7px;align-items:flex-start;font-size:11px;color:#c6d0dc;line-height:1.4;margin-top:10px}.log{max-height:60px;overflow:auto;color:var(--muted);font:10px/1.45 ui-monospace,monospace;margin-top:6px;white-space:pre-wrap}.path-meta{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--muted)}.path-meta b{color:var(--ink);font-weight:600}
+    @media(max-width:980px){main{grid-template-columns:1fr}.side{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.map-panel{position:static;height:auto;min-height:520px}.canvas-wrap{min-height:440px}}
+    @media(max-width:620px){header{padding:0 12px}main{padding:8px;gap:8px}.side{grid-template-columns:1fr}.map-head{align-items:flex-start;gap:8px;flex-direction:column}.canvas-wrap{min-height:360px;padding:8px}.map-panel{min-height:460px}}
+  </style>
+</head>
+<body>
+  <header><strong>机器狗导航台</strong><span class="tag">先验栅格 · A* · 雷达里程计</span></header>
+  <main>
+    <section class="map-panel">
+      <div class="map-head"><h1>场景地图 <span class="small" id="mapLabel"></span></h1>
+        <div class="mode-tabs" id="tools">
+          <button data-mode="obstacle" class="active">画障碍</button><button data-mode="erase">擦除</button><button data-mode="start">设起点</button><button data-mode="goal">设终点</button>
+        </div>
+      </div>
+      <div class="canvas-wrap"><canvas id="map" width="720" height="720" aria-label="可编辑的二值栅格地图"></canvas></div>
+      <div class="map-foot"><span>点击或拖动编辑栅格；绿色为规划路径，琥珀色为机身膨胀安全区。</span><span id="coord">—</span></div>
+    </section>
+    <aside class="side">
+      <section>
+        <h2>地图与机身</h2>
+        <div class="grid2">
+          <div class="field"><label>宽度（米）</label><input id="mapW" type="number" min="1" max="10" step="0.1" value="3"></div>
+          <div class="field"><label>高度（米）</label><input id="mapH" type="number" min="1" max="10" step="0.1" value="3"></div>
+          <div class="field"><label>单格（米）</label><input id="cell" type="number" min="0.025" max="0.2" step="0.025" value="0.05"></div>
+          <div class="field"><label>安全余量（米）</label><input id="margin" type="number" min="0" max="0.5" step="0.01" value="0.05"></div>
+          <div class="field"><label>狗长（米）</label><input id="bodyL" type="number" min="0.1" max="1" step="0.01" value="0.29"></div>
+          <div class="field"><label>狗宽（米）</label><input id="bodyW" type="number" min="0.1" max="1" step="0.01" value="0.155"></div>
+        </div>
+        <div class="path-meta"><span>圆形外接半径 + 安全余量</span><b id="inflationLabel">—</b></div>
+        <div class="row"><button id="applySize">应用尺寸</button><button id="sampleMap">载入样例图</button></div>
+        <div class="row"><button id="exportMap">导出地图 JSON</button><button id="importMapButton">导入地图 JSON</button><input id="importMap" type="file" accept="application/json" hidden></div>
+        <div class="banner warning">默认约 3×3 米地图与 29×15.5 厘米机身尺寸是可编辑起始估值；样例障碍不代表现场实测。</div>
+      </section>
+      <section>
+        <h2>任务与路径</h2>
+        <div class="grid2">
+          <div class="field"><label>初始朝向（度，0° 朝地图上方）</label><input id="heading" type="number" min="-180" max="180" step="1" value="0"></div>
+          <div class="field"><label>终点半径（米）</label><input id="goalRadius" type="number" min="0.05" max="0.5" step="0.01" value="0.12"></div>
+        </div>
+        <button id="plan" class="primary wide">用 A* 规划</button>
+        <div class="path-meta"><span>路径长度</span><b id="pathLength">—</b></div>
+        <div class="path-meta"><span>路径节点</span><b id="pathNodes">—</b></div>
+        <div id="planMsg" class="small" style="margin-top:7px">点击地图画出现场障碍，再规划。</div>
+      </section>
+      <section>
+        <h2>实时位姿</h2>
+        <div class="status"><i class="dot" id="lidarDot"></i><span id="lidarState">雷达未连接</span></div>
+        <div class="readout"><div><label>地图 X</label><b id="poseX">—</b></div><div><label>地图 Y</label><b id="poseY">—</b></div><div><label>朝向</label><b id="poseH">—</b></div></div>
+        <div class="path-meta"><span>位姿数据</span><b id="poseAge">等待中</b></div>
+        <div class="row"><button id="startLidar">开始雷达里程计</button><button id="stopLidar">停止</button></div>
+        <div class="banner">先把蓝色起点放到机器狗当前位置。启动时将雷达首帧锚定到该点，并把机器狗当前头朝向定义为地图正前方；后续位姿都相对这个起点累计。停止后会在当前有界采集结束时关闭雷达。</div>
+      </section>
+      <section>
+        <h2>导航控制</h2>
+        <label class="check"><input type="checkbox" id="safeCheck"><span>我在机器狗旁看护；场地已清空并按地图摆好；急停方式已准备。</span></label>
+        <button id="connectRobot" class="wide">连接并设防</button>
+        <div class="row"><button id="startNav" class="primary" disabled>按路径导航</button><button id="stopRobot" class="danger">紧急停止</button></div>
+        <div class="small" id="robotState" style="margin-top:7px">未连接。连接 XGO 会发送厂商 reset/action 255。</div>
+        <div class="banner warning">每条运动脉冲最长 0.35 秒；浏览器只在里程计新鲜且路径有效时继续发指令。连接或 Pi 进程故障时没有独立硬件看门狗。</div>
+      </section>
+      <section>
+        <h2>事件</h2><div class="log" id="log">地图在本机内存中；启动传感器或规划后会显示事件。</div>
+      </section>
+    </aside>
+  </main>
+  <script>
+  // Question: is a binary metric grid with circular footprint inflation and A* a usable scene model for the short, preset navigation demo?
+  const GridNav = (() => {
+    const dirs = [[1,0,1],[-1,0,1],[0,1,1],[0,-1,1],[1,1,Math.SQRT2],[1,-1,Math.SQRT2],[-1,1,Math.SQRT2],[-1,-1,Math.SQRT2]];
+    function inflate(blocked,w,h,r){
+      const out=new Uint8Array(w*h), n=Math.ceil(r);
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x+.5<=r||y+.5<=r||w-x-.5<=r||h-y-.5<=r)out[y*w+x]=1;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(blocked[y*w+x])
+        for(let dy=-n;dy<=n;dy++)for(let dx=-n;dx<=n;dx++)if(dx*dx+dy*dy<=r*r){const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<w&&yy<h)out[yy*w+xx]=1;}
+      return out;
+    }
+    function astar(blocked,w,h,start,goal,rCells){
+      const walls=inflate(blocked,w,h,rCells), key=(x,y)=>y*w+x, s=key(...start), g=key(...goal);
+      if(walls[s]||walls[g])return {path:[],reason:"起点或终点落在障碍膨胀区内。"};
+      const open=[{i:s,f:0}], came=new Int32Array(w*h).fill(-1), cost=new Float64Array(w*h).fill(Infinity), closed=new Uint8Array(w*h);cost[s]=0;
+      const heuristic=(x,y)=>{const dx=Math.abs(goal[0]-x),dy=Math.abs(goal[1]-y);return Math.max(dx,dy)+(Math.SQRT2-1)*Math.min(dx,dy);};
+      while(open.length){open.sort((a,b)=>a.f-b.f);const cur=open.shift().i;if(closed[cur])continue;if(cur===g){const path=[];let p=cur;while(p!==-1){path.push([p%w,Math.floor(p/w)]);p=came[p];}path.reverse();return {path,reason:"找到可行路径。",walls};}closed[cur]=1;const x=cur%w,y=Math.floor(cur/w);
+        for(const [dx,dy,step] of dirs){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=w||ny>=h)continue;const ni=key(nx,ny);if(walls[ni]||closed[ni])continue;if(dx&&dy&&(walls[key(x+dx,y)]||walls[key(x,y+dy)]))continue;const nc=cost[cur]+step;if(nc<cost[ni]){cost[ni]=nc;came[ni]=cur;open.push({i:ni,f:nc+heuristic(nx,ny)});}}
+      }
+      return {path:[],reason:"A* 找不到连通路线。"};
+    }
+    function smooth(path,walls,w,h){
+      if(path.length<3)return path;
+      const visible=(a,b)=>{const d=Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]))*4;for(let i=0;i<=d;i++){const t=d?i/d:0,x=Math.round(a[0]+(b[0]-a[0])*t),y=Math.round(a[1]+(b[1]-a[1])*t);if(x<0||y<0||x>=w||y>=h||walls[y*w+x])return false;}return true;};
+      const shortcut=[path[0]];let i=0;while(i<path.length-1){let j=path.length-1;while(j>i+1&&!visible(path[i],path[j]))j--;shortcut.push(path[j]);i=j;}
+      if(shortcut.length<3)return shortcut;
+      // Round each visible-corner with a short quadratic Bezier. Points remain
+      // in cell coordinates (fractional values are valid for the renderer and
+      // controller), while every generated segment is checked against walls.
+      const rounded=[shortcut[0]], radius=0.9;
+      for(let k=1;k<shortcut.length-1;k++){
+        const a=shortcut[k-1],b=shortcut[k],c=shortcut[k+1];
+        const ix=a[0]-b[0],iy=a[1]-b[1], olen=Math.hypot(ix,iy);
+        const ox=c[0]-b[0],oy=c[1]-b[1], ilen=Math.hypot(ox,oy);
+        const trim=Math.min(radius,olen/3,ilen/3);
+        if(trim<.25){rounded.push(b);continue;}
+        const p=[b[0]+ix/olen*trim,b[1]+iy/olen*trim],q=[b[0]+ox/ilen*trim,b[1]+oy/ilen*trim];
+        const arc=[p];
+        for(let s=1;s<4;s++){const t=s/4,u=1-t;arc.push([u*u*p[0]+2*u*t*b[0]+t*t*q[0],u*u*p[1]+2*u*t*b[1]+t*t*q[1]]);}
+        arc.push(q);let valid=true;for(let n=1;n<arc.length;n++)if(!visible(arc[n-1],arc[n])){valid=false;break;}
+        if(valid)rounded.push(...arc);else rounded.push(b);
+      }
+      rounded.push(shortcut[shortcut.length-1]);
+      for(let n=1;n<rounded.length;n++)if(!visible(rounded[n-1],rounded[n]))return shortcut;
+      return rounded;
+    }
+    return {astar,smooth,inflate};
+  })();
+
+  const el=id=>document.getElementById(id), canvas=el("map"), ctx=canvas.getContext("2d");
+  let mapW=3,mapH=3,cell=.05,cols=60,rows=60,blocked=new Uint8Array(cols*rows),start=[7,52],goal=[52,7],mode="obstacle",path=[],smoothPath=[],inflated=null,pose=null,poseTimestamp=0,anchor=null,streamSegment=0,source=null,robotArmed=false,navActive=false,commandInFlight=false,awaitingPoseAfter=0,simTimer=null,latestRaw=null,isLive=false,lastTargetKey="",targetRepeats=0,lastPlanCellKey="",lastPlanAt=0,turnStreak=0;
+  const navTelemetry=[];window.navTelemetry=navTelemetry;function trace(type,data={}){const e={t:Date.now(),type,...data};navTelemetry.push(e);if(navTelemetry.length>500)navTelemetry.shift();}
+  const index=(x,y)=>y*cols+x, cellMeters=()=>cell;
+  const bodyRadius=()=>Math.hypot(Number(el("bodyL").value)/2,Number(el("bodyW").value)/2)+Number(el("margin").value);
+  function dims(){mapW=Number(el("mapW").value);mapH=Number(el("mapH").value);cell=Number(el("cell").value);cols=Math.round(mapW/cell);rows=Math.round(mapH/cell);mapW=cols*cell;mapH=rows*cell;canvas.height=Math.round(canvas.width*mapH/mapW);blocked=new Uint8Array(cols*rows);start=[Math.min(7,cols-1),Math.max(0,rows-8)];goal=[Math.max(0,cols-8),Math.min(7,rows-1)];path=[];smoothPath=[];pose=null;anchor=null;latestRaw=null;el("mapLabel").textContent=`${mapW.toFixed(2)} × ${mapH.toFixed(2)} m · ${cols} × ${rows}`;draw();}
+  function sample(){fetch("/maps/sample-3x3-one-obstacle.json").then(r=>r.json()).then(loadMapData).catch(e=>log("载入样例失败："+e.message));}
+  function px(x){return x*canvas.width/cols}function py(y){return y*canvas.height/rows}
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle="#171e28";ctx.fillRect(0,0,canvas.width,canvas.height);
+    const rCells=Math.ceil((bodyRadius()+cell*Math.SQRT2/2)/cell);inflated=GridNav.inflate(blocked,cols,rows,rCells);
+    for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const i=index(x,y),x0=px(x),y0=py(y),cw=canvas.width/cols,ch=canvas.height/rows;if(inflated[i]&&!blocked[i]){ctx.fillStyle="#493e2c";ctx.fillRect(x0,y0,cw,ch);}if(blocked[i]){ctx.fillStyle="#687386";ctx.fillRect(x0,y0,cw,ch);}}
+    if(path.length){ctx.beginPath();ctx.strokeStyle="#526579";ctx.lineWidth=Math.max(1,canvas.width/cols*.22);ctx.lineJoin="round";path.forEach((p,i)=>{const X=px(p[0]+.5),Y=py(p[1]+.5);if(i===0)ctx.moveTo(X,Y);else ctx.lineTo(X,Y);});ctx.stroke();}
+    if(smoothPath.length){ctx.beginPath();ctx.strokeStyle="#54d6ad";ctx.lineWidth=Math.max(2,canvas.width/cols*.42);ctx.lineJoin="round";smoothPath.forEach((p,i)=>{const X=px(p[0]+.5),Y=py(p[1]+.5);if(i===0)ctx.moveTo(X,Y);else ctx.lineTo(X,Y);});ctx.stroke();}
+    ctx.strokeStyle="#354253";ctx.lineWidth=.65;for(let x=0;x<=cols;x++){ctx.beginPath();ctx.moveTo(px(x),0);ctx.lineTo(px(x),canvas.height);ctx.stroke();}for(let y=0;y<=rows;y++){ctx.beginPath();ctx.moveTo(0,py(y));ctx.lineTo(canvas.width,py(y));ctx.stroke();}
+    marker(start,"#77aaff","起");marker(goal,"#ff827e","终");
+    if(pose){const x=pose.x/mapW*canvas.width,y=canvas.height-pose.y/mapH*canvas.height,scale=canvas.width/mapW,heading=pose.h*Math.PI/180,L=Number(el("bodyL").value)*scale,W=Number(el("bodyW").value)*scale;ctx.save();ctx.translate(x,y);ctx.rotate(heading);ctx.fillStyle="#b6f3dc";ctx.strokeStyle="#1f785d";ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(-W/2,-L/2,W,L,4);ctx.fill();ctx.stroke();ctx.strokeStyle="#102b23";ctx.fillStyle="#102b23";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(0,-L*.08);ctx.lineTo(0,-L*.88);ctx.stroke();ctx.beginPath();ctx.moveTo(0,-L*1.02);ctx.lineTo(-W*.18,-L*.78);ctx.lineTo(W*.18,-L*.78);ctx.closePath();ctx.fill();ctx.restore();}
+    el("inflationLabel").textContent=`${bodyRadius().toFixed(2)} m · ${rCells} 格`;
+  }
+  function marker(p,color,label){const x=px(p[0]+.5),y=py(p[1]+.5),r=Math.max(7,canvas.width/cols*.68);ctx.beginPath();ctx.fillStyle=color;ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.fillStyle="#10151d";ctx.font=`bold ${Math.max(9,r)}px sans-serif`;ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(label,x,y);}
+  function toCell(evt){const b=canvas.getBoundingClientRect(),x=Math.floor((evt.clientX-b.left)/b.width*cols),y=Math.floor((evt.clientY-b.top)/b.height*rows);return [Math.max(0,Math.min(cols-1,x)),Math.max(0,Math.min(rows-1,y))];}
+  let painting=false;function edit(evt){if(navActive)return;if(isLive&&mode==="start"){log("雷达运行时不能移动定位起点；先停止雷达再重新设起点。");return;}const [x,y]=toCell(evt);el("coord").textContent=`x ${((x+.5)*cell).toFixed(2)} m · y ${((rows-y-.5)*cell).toFixed(2)} m`;if(mode==="start"){start=[x,y];anchor=null;pose=null;latestRaw=null;}else if(mode==="goal")goal=[x,y];else blocked[index(x,y)]=mode==="obstacle"?1:0;path=[];smoothPath=[];draw();}
+  canvas.addEventListener("pointerdown",e=>{painting=true;canvas.setPointerCapture(e.pointerId);edit(e)});canvas.addEventListener("pointermove",e=>{if(painting&&mode!=="start"&&mode!=="goal")edit(e)});canvas.addEventListener("pointerup",()=>painting=false);
+  document.querySelectorAll("#tools button").forEach(b=>b.onclick=()=>{document.querySelectorAll("#tools button").forEach(x=>x.classList.remove("active"));b.classList.add("active");mode=b.dataset.mode;});
+  function currentGridCell(){return [Math.max(0,Math.min(cols-1,Math.floor(pose.x/cell))),Math.max(0,Math.min(rows-1,rows-1-Math.floor(pose.y/cell)))];}
+  function plan(from){
+    let origin=from;
+    if(origin===undefined){
+      if(isLive){
+        if(!pose||!latestRaw||Date.now()-poseTimestamp>=1200){path=[];smoothPath=[];el("pathLength").textContent="—";el("pathNodes").textContent="—";el("planMsg").textContent="等待新鲜雷达位姿，暂时无法从机器狗当前位置规划。";el("startNav").disabled=true;draw();return {path:[],reason:el("planMsg").textContent};}
+        origin=currentGridCell();
+      }else origin=start;
+    }
+    const rCells=(bodyRadius()+cell*Math.SQRT2/2)/cell;const result=GridNav.astar(blocked,cols,rows,origin,goal,rCells);path=result.path;smoothPath=GridNav.smooth(path,result.walls,cols,rows);inflated=result.walls;trace("plan",{origin,goal,rawNodes:path.length,smoothNodes:smoothPath.length,reason:result.reason});draw();if(path.length){let d=0;for(let i=1;i<path.length;i++)d+=Math.hypot(path[i][0]-path[i-1][0],path[i][1]-path[i-1][1])*cell;el("pathLength").textContent=`${d.toFixed(2)} m`;el("pathNodes").textContent=`${path.length} → ${smoothPath.length}`;el("planMsg").textContent=result.reason;el("startNav").disabled=!(robotArmed&&isLive&&latestRaw&&pose&&Date.now()-poseTimestamp<1200);}else{el("pathLength").textContent="—";el("pathNodes").textContent="—";el("planMsg").textContent=result.reason;el("startNav").disabled=true;}return result;
+  }
+  el("plan").onclick=()=>plan();el("applySize").onclick=()=>{dims();el("planMsg").textContent=`地图已重置为 ${mapW.toFixed(2)}×${mapH.toFixed(2)} m；请重新画障碍。`;};el("sampleMap").onclick=sample;
+  function loadMapData(file){if(file.version!==1||!file.map||!file.robot)throw Error("地图格式不支持");el("mapW").value=file.map.width_m;el("mapH").value=file.map.height_m;el("cell").value=file.map.cell_m;el("bodyL").value=file.robot.length_m;el("bodyW").value=file.robot.width_m;el("margin").value=file.robot.margin_m;el("heading").value=file.heading_deg;el("goalRadius").value=file.goal_radius_m;dims();if(file.map.blocked.length!==cols*rows)throw Error("地图栅格尺寸不匹配");blocked=Uint8Array.from(file.map.blocked);start=file.start;goal=file.goal;anchor=null;latestRaw=null;plan();log(`已载入地图：${file.name||"本地地图"}`);}
+  el("exportMap").onclick=()=>{const file={version:1,name:"exported robotdog map",map:{width_m:mapW,height_m:mapH,cell_m:cell,blocked:Array.from(blocked)},robot:{length_m:Number(el("bodyL").value),width_m:Number(el("bodyW").value),margin_m:Number(el("margin").value)},start,goal,heading_deg:Number(el("heading").value),goal_radius_m:Number(el("goalRadius").value)};const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:"application/json"}));a.download="robotdog-nav-map.json";a.click();URL.revokeObjectURL(a.href);log("地图 JSON 已导出。");};
+  el("importMapButton").onclick=()=>el("importMap").click();el("importMap").onchange=async e=>{try{loadMapData(JSON.parse(await e.target.files[0].text()));}catch(err){log("导入失败："+err.message);}finally{e.target.value="";}};
+
+  function cellCenter(p){return {x:(p[0]+.5)*cell,y:(rows-p[1]-.5)*cell};}
+  function startPose(){const p=cellCenter(start);return {x:p.x,y:p.y,h:Number(el("heading").value)};}
+  function applyOdom(raw){latestRaw=raw;if(!anchor){anchor={map:startPose(),segment:streamSegment};pose={...anchor.map};}const h=anchor.map.h*Math.PI/180,ox=Number(raw.x_m),oy=Number(raw.y_m);pose={x:anchor.map.x+ox*Math.sin(h)+oy*Math.cos(h),y:anchor.map.y+ox*Math.cos(h)-oy*Math.sin(h),h:anchor.map.h+Number(raw.yaw_deg)};poseTimestamp=Date.now();trace("odometry",{index:raw.index,x:pose.x,y:pose.y,h:pose.h,validPoints:raw.valid_points,validBins:raw.valid_bins,scanHz:raw.scan_frequency_hz});renderPose();draw();if(navActive)driveTick();}
+  function renderPose(){if(!pose)return;el("poseX").textContent=`${pose.x.toFixed(2)} m`;el("poseY").textContent=`${pose.y.toFixed(2)} m`;el("poseH").textContent=`${(((pose.h%360)+360)%360).toFixed(1)}°`;el("poseAge").textContent="刚更新";setTimeout(()=>{if(Date.now()-poseTimestamp>1000){el("poseAge").textContent="数据过期";el("startNav").disabled=true;if(navActive)stopNavigation("里程计停更，已停止导航。");}},1050);}
+  function log(message){const box=el("log"),t=new Date().toLocaleTimeString();box.textContent=`${t} ${message}\n`+box.textContent;}
+  function setLidar(state){isLive=state==="running";el("lidarState").textContent=({idle:"雷达未连接",starting:"连接中…",running:"雷达里程计运行中",stopping:"正在停止…"})[state]||state;el("lidarDot").className="dot "+(state==="running"?"on":state==="stopping"?"warn":"");el("startLidar").disabled=state!=="idle";el("stopLidar").disabled=state==="idle";el("heading").disabled=state!=="idle";if(el("simulate")){el("simulate").disabled=state!=="idle";if(state!=="idle"&&simTimer){clearInterval(simTimer);simTimer=null;el("simulate").textContent="模拟走路径";}}if(!isLive&&navActive)stopNavigation("雷达流已停止，导航已停。");}
+  function eventStream(){source=new EventSource("/api/events");source.onmessage=e=>{let v;try{v=JSON.parse(e.data)}catch{return}if(v.type==="status"){setLidar(v.status.lidar);robotArmed=v.status.robot_armed;el("robotState").textContent=robotArmed?"已设防；每条运动脉冲自动归零。":"未设防。";if(robotArmed&&pose&&path.length)el("startNav").disabled=false;}else if(v.type==="pose"){if(!anchor){anchor={map:startPose(),segment:streamSegment};}applyOdom(v.pose);}else if(v.type==="error"){log(v.message);setLidar("idle");if(navActive)stopNavigation("传感器出错，已停止导航。");}else if(v.type==="log")log(v.message);};source.onerror=()=>{};}
+  async function post(url,data={}){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
+  el("startLidar").onclick=async()=>{try{el("heading").value="0";anchor={map:startPose(),segment:streamSegment++};pose={...anchor.map};poseTimestamp=Date.now();setLidar("starting");await post("/api/lidar/start");log("雷达里程计已启动；蓝色起点作为位置锚点，机器狗当前头朝向设为地图正前方。");}catch(e){setLidar("idle");log(e.message);}};
+  el("stopLidar").onclick=async()=>{await post("/api/lidar/stop").catch(e=>log(e.message));if(navActive)stopNavigation("雷达停止。");};
+  el("connectRobot").onclick=async()=>{if(!el("safeCheck").checked){log("先确认看护、净空和急停准备。");return;}try{el("robotState").textContent="连接中；XGO 会执行 reset/action 255…";await post("/api/robot/connect",{confirmed:true});robotArmed=true;el("robotState").textContent="已连接并设防。";el("startNav").disabled=!(path.length&&isLive&&latestRaw&&pose&&Date.now()-poseTimestamp<1200);log("XGO 已连接并设防。");}catch(e){el("robotState").textContent=e.message;log(e.message);}};
+  async function emergencyStop(){navActive=false;await post("/api/robot/stop").catch(e=>log(e.message));robotArmed=false;el("startNav").disabled=true;el("robotState").textContent="已发送停止；已解除设防。";log("停止指令已发送。");}
+  el("stopRobot").onclick=emergencyStop;
+  el("safeCheck").onchange=()=>{if(!el("safeCheck").checked&&robotArmed)emergencyStop();};
+  function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+  function toWorld(p){const q=cellCenter(p);return q;}
+  function nextWaypointFromCurrent(){for(let i=1;i<smoothPath.length;i++){const point=toWorld(smoothPath[i]);if(i===smoothPath.length-1||distance(pose,point)>=.18){const key=`${smoothPath[i][0].toFixed(2)},${smoothPath[i][1].toFixed(2)}`;if(key===lastTargetKey)targetRepeats++;else{lastTargetKey=key;targetRepeats=0;}if(targetRepeats>=3&&i+1<smoothPath.length){const next=toWorld(smoothPath[i+1]);trace("waypoint_skip",{from:key,to:`${smoothPath[i+1][0]},${smoothPath[i+1][1]}`});return next;}return point;}}return null;}
+  function angleError(target){const desired=Math.atan2(target.x-pose.x,target.y-pose.y)*180/Math.PI;let e=desired-pose.h;while(e>180)e-=360;while(e< -180)e+=360;return e;}
+  async function pulse(axis,speed,duration){commandInFlight=true;turnStreak=axis==="yaw"?turnStreak+1:0;const context={pose:pose&&{x:pose.x,y:pose.y,h:pose.h},target:lastTargetKey,cell:currentGridCell(),pathNodes:path.length,smoothNodes:smoothPath.length,turnStreak};trace("motion_command",{axis,speed,duration,...context});try{await post("/api/motion",{axis,speed,duration,context});awaitingPoseAfter=Date.now();trace("motion_result",{ok:true,axis,speed,duration});if(turnStreak>=12&&axis==="yaw")stopNavigation("连续转向未产生有效前进，已触发安全停止。");}catch(e){trace("motion_result",{ok:false,error:e.message});log("运动指令失败："+e.message);stopNavigation("运动指令失败。");}finally{commandInFlight=false;if(navActive&&poseTimestamp>awaitingPoseAfter){awaitingPoseAfter=0;driveTick();}}}
+  function driveTick(){
+    if(!navActive||commandInFlight)return;
+    if(awaitingPoseAfter){if(poseTimestamp<=awaitingPoseAfter)return;awaitingPoseAfter=0;}
+    if(!pose||!isLive||!latestRaw||Date.now()-poseTimestamp>1000){stopNavigation("位姿过期，已停止。");return;}
+    const cur=currentGridCell(),cellKey=cur.join(","),now=Date.now();
+    let result={path};
+    if(cellKey!==lastPlanCellKey||now-lastPlanAt>800){result=plan(cur);lastPlanCellKey=cellKey;lastPlanAt=now;}
+    if(!result.path.length){stopNavigation("当前位置到终点无可行路线，已停止。");return;}
+    const goalP=cellCenter(goal);
+    if(distance(pose,goalP)<=Number(el("goalRadius").value)){stopNavigation("到达终点区域。");return;}
+    const target=nextWaypointFromCurrent();
+    if(!target){stopNavigation("没有可跟踪路径。");return;}
+    const dist=distance(pose,target),err=angleError(target);
+    if(Math.abs(err)>10){const dur=Math.min(.20,Math.max(.10,Math.abs(err)/18));pulse("yaw",err>0?-10:10,dur);return;}
+    const dur=Math.min(.35,Math.max(.12,dist/.087));
+    pulse("x",10,dur);
+  }
+  el("startNav").onclick=()=>{
+    if(!robotArmed||!isLive||!latestRaw||!pose||Date.now()-poseTimestamp>1200){log("需要先连接 XGO，并收到新鲜雷达位姿。");return;}
+    awaitingPoseAfter=0;lastPlanCellKey="";lastPlanAt=0;lastTargetKey="";targetRepeats=0;turnStreak=0;navActive=true;
+    el("robotState").textContent="导航中；每个新位姿都会重新规划下一段。";
+    log("开始滚动闭环导航；每次短脉冲结束并收到新位姿后都会重新运行 A*。");driveTick();
+  };
+  function stopNavigation(message){if(!navActive)return;navActive=false;post("/api/robot/stop").catch(e=>log(e.message));el("robotState").textContent=message;el("startNav").disabled=!(robotArmed&&pose&&path.length);log(message);}
+  el("heading").onchange=()=>{anchor=null;pose=null;draw();};
+  function simulate(){if(isLive){log("模拟前请先停止雷达流。");return;}if(simTimer){clearInterval(simTimer);simTimer=null;el("simulate").textContent="模拟走路径";return;}if(!smoothPath.length)plan();if(!smoothPath.length)return;el("simulate").textContent="停止模拟";let i=0;const points=smoothPath.map(toWorld);pose={...startPose()};latestRaw=null;simTimer=setInterval(()=>{if(i>=points.length){clearInterval(simTimer);simTimer=null;el("simulate").textContent="模拟走路径";return;}const p=points[i++],prev=pose;pose={x:p.x,y:p.y,h:Math.atan2(p.x-prev.x,p.y-prev.y)*180/Math.PI};renderPose();draw();},280);}
+  const simButton=document.createElement("button");simButton.id="simulate";simButton.textContent="模拟走路径";simButton.onclick=simulate;el("plan").after(simButton);simButton.className="wide";
+  el("stopLidar").disabled=true;eventStream();setTimeout(()=>fetch("/api/status").then(r=>r.json()).then(s=>{setLidar(s.lidar);robotArmed=s.robot_armed;}),100);
+  sample();
+  </script>
+</body>
+</html>

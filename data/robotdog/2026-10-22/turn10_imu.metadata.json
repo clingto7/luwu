@@ -1,0 +1,54 @@
+{
+  "date": "2026-10-22",
+  "test": "turn(+10, runtime=1.0), paired XGO readings and LiDAR-only BreezySLAM",
+  "user_observation": {
+    "direction": "left",
+    "angle_deg_approx": "10-15",
+    "stable_stop": true,
+    "anomaly": false
+  },
+  "lidar": {
+    "algorithm": "BreezySLAM RMHC_SLAM",
+    "frames": 100,
+    "estimated_final_pose": {
+      "x_m": 0.0216,
+      "y_m": 0.0216,
+      "yaw_deg": -11.89
+    },
+    "max_yaw_step_deg": 4.642,
+    "median_compute_ms": 2.443
+  },
+  "xgo": {
+    "read_yaw_before_deg": -71.8,
+    "read_yaw_after_deg": -65.46,
+    "delta_deg": 6.34,
+    "read_imu_before": [
+      -15.805969238281252,
+      -9.40821533203125,
+      7.0724609375,
+      3.048780487804878,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "read_imu_after": [
+      -3.33944091796875,
+      -9.4159912109375,
+      7.0724609375,
+      3.048780487804878,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "note": "read_imu field order is inferred from xgolib unpack_imu but device semantics have not been confirmed; final three decoded angles were zero in both samples."
+  },
+  "capture_files": [
+    "turn10_imu.jsonl.gz",
+    "turn10_imu_xgo.jsonl.gz"
+  ],
+  "stop_and_ports": "XGO script sent stop in finally and closed serial; subsequent fuser check showed both /dev/ttyUSB0 and /dev/ttyAMA0 free."
+}

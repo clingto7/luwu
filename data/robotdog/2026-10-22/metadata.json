@@ -1,0 +1,28 @@
+{
+  "date": "2026-10-22",
+  "algorithm": "BreezySLAM RMHC_SLAM",
+  "source_commit": "1170285cd42a88300eddd275fc3df36e642e3a2e",
+  "pi_build": "/tmp/robotdog-breezyslam-20261022/python",
+  "pose_frame": "local LiDAR frame relative to first scan; body transform and axis signs not calibrated",
+  "condition": "supervised XGO move_x(10, runtime=2.0), stop 2 seconds, move_x(-5, runtime=2.0)",
+  "frames": 160,
+  "estimated_final_pose": {
+    "x_m": 0.0329,
+    "y_m": -0.0129,
+    "yaw_deg": 2.792,
+    "planar_offset_cm": 3.53
+  },
+  "repeatability_comparison": {
+    "previous_run_date": "2026-10-11",
+    "previous_estimated_final_pose": {"x_m": 0.0319, "y_m": -0.0148, "yaw_deg": 3.165},
+    "same_sequence_planar_offset_cm": [3.52, 3.53],
+    "note": "Repeated estimate consistency is not external ground truth."
+  },
+  "user_measured_endpoint": {
+    "direction": "left-forward",
+    "distance_cm_approx": 3,
+    "precision": "visual comparison to tape mark; approximate"
+  },
+  "operator_observation": "stable stop; no visible yaw, slip, or anomaly",
+  "comparison": "Measured offset magnitude about 3 cm; estimated planar magnitude 3.53 cm. Body-frame direction remains provisional because LiDAR extrinsics are not calibrated."
+}

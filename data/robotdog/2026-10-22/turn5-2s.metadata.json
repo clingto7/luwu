@@ -1,0 +1,15 @@
+{
+  "date": "2026-10-22",
+  "algorithm": "BreezySLAM RMHC_SLAM",
+  "condition": "supervised XGO turn(5, runtime=2.0)",
+  "frames": 120,
+  "estimated_final_pose": {
+    "x_m": 0.0102,
+    "y_m": 0.0,
+    "yaw_deg": 0.1
+  },
+  "user_observation": "no visible rotation",
+  "raw_scan_profile": {"best_angular_shift_deg": 0, "median_range_difference_cm": 0.5},
+  "xgolib_encoding": {"turn_speed_5_byte": 133, "zero_byte": 127, "turn_speed_10_byte": 140},
+  "note": "Python called turn(5, runtime=2.0), which writes the VYAW command then zero after 2 seconds. Driver exposes no acknowledgement. Motion and raw scan evidence support an ineffective low command, likely below the robot's response threshold."
+}

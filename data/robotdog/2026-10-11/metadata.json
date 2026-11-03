@@ -1,0 +1,61 @@
+{
+  "date": "2026-10-11",
+  "algorithm": "BreezySLAM RMHC_SLAM",
+  "source_url": "https://github.com/simondlevy/BreezySLAM",
+  "source_commit": "1170285cd42a88300eddd275fc3df36e642e3a2e",
+  "adapter": "scripts/run_robotdog_odometry.py",
+  "sensor": "YDLIDAR T-mini Plus",
+  "pose_frame": "local LiDAR frame relative to the first scan; body transform and axis signs not calibrated",
+  "preprocessing": {
+    "angular_bins": 360,
+    "blind_front_sector_deg": [-20, 20],
+    "accepted_range_m": [0.18, 4.5],
+    "empty_bin_sentinel_mm": 1
+  },
+  "runs": {
+    "stationary.jsonl.gz": {
+      "frames": 99,
+      "condition": "robot stationary",
+      "final_pose": {"x_m": 0.0065, "y_m": -0.0001, "yaw_deg": -0.036}
+    },
+    "turn.jsonl.gz": {
+      "frames": 79,
+      "condition": "supervised XGO turn(+10, runtime=1.0)",
+      "final_pose": {"x_m": 0.009, "y_m": 0.0229, "yaw_deg": -11.391},
+      "observation": "clear turn, stable stop; brief wrong-direction yaw estimates during motion"
+    },
+    "forward10.jsonl.gz": {
+      "frames": 79,
+      "condition": "supervised XGO move_x(10, runtime=1.0)",
+      "final_pose": {"x_m": 0.0859, "y_m": -0.015, "yaw_deg": 0.894},
+      "measured_forward_displacement_m": [0.09, 0.10],
+      "observation": "stable stop; no visible turn; tape measurement approximate"
+    },
+    "forward10_2s.jsonl.gz": {
+      "frames": 120,
+      "condition": "supervised XGO move_x(10, runtime=2.0)",
+      "final_pose": {"x_m": 0.1819, "y_m": -0.0185, "yaw_deg": 0.883},
+      "measured_forward_displacement_m": [0.17, 0.18],
+      "observation": "stable stop; no visible turn or anomaly; tape measurement approximate"
+    },
+    "backward5.jsonl.gz": {
+      "frames": 80,
+      "condition": "supervised XGO move_x(-5, runtime=1.0)",
+      "final_pose": {"x_m": -0.0594, "y_m": 0.0103, "yaw_deg": -1.923},
+      "measured_backward_displacement_m": 0.07,
+      "observation": "stable stop; no visible turn, slip, or anomaly; tape measurement approximate"
+    },
+    "out_back.jsonl.gz": {
+      "frames": 160,
+      "condition": "continuous scan across supervised XGO move_x(10, runtime=2.0), 2-second pause, move_x(-5, runtime=2.0)",
+      "final_pose": {"x_m": 0.0319, "y_m": -0.0148, "yaw_deg": 3.165},
+      "observation": "stable stop and visually close to start, with no visible turn, slip, or anomaly; ground mark was insufficient for a numeric position measurement",
+      "range_profile_check": "first versus final stationary scans: median absolute range difference 6.7 cm at fixed SDK angles, 1.7 cm after choosing the best integer angular shift within +/-6 degrees; this is scene similarity, not position ground truth"
+    }
+  },
+  "limitations": [
+    "Two marked forward translations and one marked backward translation; continuous out-and-back run has no reliable external endpoint measurement, and long-path drift remains unmeasured.",
+    "No pose confidence gate or calibrated LiDAR-to-body transform.",
+    "No independently verified stop on abrupt motion-worker failure."
+  ]
+}

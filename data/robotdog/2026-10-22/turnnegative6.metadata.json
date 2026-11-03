@@ -1,0 +1,15 @@
+{
+  "date": "2026-10-22",
+  "algorithm": "BreezySLAM RMHC_SLAM",
+  "condition": "supervised XGO turn(-6, runtime=1.0)",
+  "frames": 100,
+  "estimated_final_pose": {
+    "x_m": 0.013,
+    "y_m": -0.0139,
+    "yaw_deg": 12.38
+  },
+  "max_yaw_step_deg": 4.206,
+  "user_measured_turn": {"direction": "right", "angle_deg_approx": 12},
+  "raw_scan_best_angular_shift_deg": -14,
+  "operator_observation": "returned near prior heading; stable stop; no anomaly"
+}

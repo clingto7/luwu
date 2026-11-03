@@ -1,0 +1,16 @@
+{
+  "date": "2026-10-22",
+  "algorithm": "BreezySLAM RMHC_SLAM",
+  "condition": "supervised XGO turn(-10, runtime=1.0)",
+  "frames": 100,
+  "estimated_final_pose": {
+    "x_m": 0.0126,
+    "y_m": -0.0159,
+    "yaw_deg": 11.524
+  },
+  "user_measured_turn": {"direction": "right", "angle_deg_approx": 14},
+  "max_yaw_step_deg": 4.62,
+  "median_compute_ms": 2.446,
+  "operator_observation": "returned to initial heading within about 3 degrees; stable stop; no anomaly",
+  "comparison": "Estimated turn is +11.524 degrees. Combined with the preceding estimated -13.999-degree left turn, residual is -2.475 degrees, close to the user's visual estimate of about 3 degrees."
+}
