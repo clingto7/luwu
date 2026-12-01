@@ -11,7 +11,6 @@ import math
 import os
 import queue
 import select
-import shlex
 import subprocess
 import sys
 import threading
@@ -25,10 +24,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "web/robotdog_nav/index.html"
 SAMPLE_MAP = ROOT / "web/robotdog_nav/maps/sample-3x3-one-obstacle.json"
-SSH_CONFIG = ROOT / "robotdog.ssh.conf"
 ODOM_SCRIPT = ROOT / "scripts/run_robotdog_odometry.py"
 BREEZY_PATH = "/home/pi/robotdog-breezyslam/python"
-HOST = "robotdog"
 PORT = 8765
 PREFIX = "@@ODOM@@"
 MAX_MOTION_DURATION = 0.35
@@ -38,9 +35,6 @@ CONTINUOUS_TTL = 0.80
 MIN_VALID_POINTS = 150
 MIN_VALID_BINS = 100
 TELEMETRY_PATH = Path("/tmp/robotdog-nav-telemetry.jsonl")
-LIDAR_START_TIMEOUT = 12.0
-LIDAR_FRAME_TIMEOUT = 2.5
-LIDAR_MAX_ATTEMPTS = 3
 
 lock = threading.RLock()
 motion_lock = threading.Lock()
@@ -50,12 +44,16 @@ odom_state = "idle"
 odom_process: subprocess.Popen[str] | None = None
 odom_thread: threading.Thread | None = None
 odom_stop = threading.Event()
-remote_odom_pid: int | None = None
 latest_odom: dict[str, Any] | None = None
 latest_odom_received_at = 0.0
 latest_odom_quality_ok = False
 latest_odom_quality_reason = "waiting for first LiDAR frame"
 dog_connection: Any = None
+host_adapter: Any = None
+lidar_adapter: Any = None
+xgo_adapter: Any = None
+host_connected = False
+host_health: dict[str, Any] = {}
 robot_armed = False
 continuous_deadline: float | None = None
 continuous_target = (0.0, 0.0)
@@ -93,190 +91,216 @@ def status() -> dict[str, Any]:
             "pose": latest_odom,
             "pose_quality_ok": latest_odom_quality_ok,
             "pose_quality_reason": latest_odom_quality_reason,
+            "host_connected": host_connected,
+            "host_health": host_health,
             "robot_connected": dog_connection is not None,
             "robot_armed": robot_armed,
             "control_mode": "continuous" if continuous_deadline is not None else "stopped",
         }
 
 
-def terminate_remote_reader(pid: int) -> None:
-    """Release the robot's LiDAR serial port after a local SSH disconnect."""
+class LocalHostAdapter:
+    """Check only local service/device availability; deliberately never opens XGO."""
+
+    def check(self) -> dict[str, Any]:
+        lidar = Path(os.environ.get("ROBOTDOG_LIDAR_DEVICE", "/dev/ttyUSB0"))
+        xgo = Path(os.environ.get("ROBOTDOG_XGO_DEVICE", "/dev/ttyAMA0"))
+        return {"service": "ok", "lidar_device": "available" if os.access(lidar, os.R_OK | os.W_OK) else "unavailable",
+                "xgo_device": "available" if xgo.exists() and os.access(xgo, os.R_OK | os.W_OK) else "unavailable"}
+
+
+class LocalLidarAdapter:
+    """Run the existing pose reader as a local child process."""
+
+    def start(self, on_record: Any, on_exit: Any) -> subprocess.Popen[bytes]:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = BREEZY_PATH + os.pathsep + env.get("PYTHONPATH", "")
+        return subprocess.Popen([sys.executable, "-u", str(ODOM_SCRIPT), "--continuous"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=env, start_new_session=True)
+
+
+class LocalXGOAdapter:
+    """Explicitly construct XGO only when the arm endpoint is requested."""
+
+    def connect(self) -> Any:
+        from xgolib import XGO
+        return LocalXGOConnection(XGO(port=os.environ.get("ROBOTDOG_XGO_DEVICE", "/dev/ttyAMA0")))
+
+
+class LocalXGOConnection:
+    """Preserve the web API command JSON while mapping it to Pi-local xgolib."""
+
+    def __init__(self, dog: Any):
+        self.dog = dog
+
+    def send(self, command: dict[str, Any]) -> dict[str, Any]:
+        kind = command.get("command")
+        if kind == "stop":
+            self.dog.stop()
+        elif kind == "velocity":
+            axis, speed, duration = command["axis"], float(command["speed"]), float(command["duration"])
+            limits = {"x": 25.0, "y": 18.0, "yaw": 100.0}
+            if axis not in limits or abs(speed) > limits[axis] or not 0.05 <= duration <= 3.0:
+                raise ValueError("velocity or duration is outside the XGO limits")
+            {"x": self.dog.move_x, "y": self.dog.move_y, "yaw": self.dog.turn}[axis](speed, runtime=duration)
+        elif kind == "continuous":
+            vx, vy, vyaw = float(command["vx"]), float(command["vy"]), float(command["vyaw"])
+            if max(abs(vx), abs(vy), abs(vyaw)) > 10:
+                raise ValueError("continuous target outside conservative limits")
+            self.dog.move_x(vx); self.dog.move_y(vy); self.dog.turn(vyaw)
+        else:
+            raise ValueError("unsupported XGO command")
+        return {"ok": True}
+
+    def close(self) -> None:
+        try:
+            self.dog.stop()
+        finally:
+            serial = getattr(self.dog, "ser", None)
+            if serial is not None and getattr(serial, "is_open", False):
+                serial.close()
+
+
+host_adapter = host_adapter or LocalHostAdapter()
+lidar_adapter = lidar_adapter or LocalLidarAdapter()
+xgo_adapter = xgo_adapter or LocalXGOAdapter()
+
+
+def connect_host() -> dict[str, Any]:
+    global host_connected, host_health
     try:
-        result = subprocess.run(
-            ["ssh", "-T", "-o", "ConnectTimeout=4", "-o", "ProxyCommand=none",
-             "-o", "ProxyJump=none", "-F", str(SSH_CONFIG), HOST,
-             f"kill -TERM {pid} 2>/dev/null || true"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=5, check=False,
-        )
-        telemetry("lidar_remote_cleanup", pid=pid, ssh_returncode=result.returncode)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        telemetry("lidar_remote_cleanup_failed", pid=pid, error=type(exc).__name__)
+        health = host_adapter.check()
+        if any(value != "available" for key, value in health.items() if key.endswith("_device")):
+            raise RuntimeError("one or more local device interfaces are unavailable")
+        with lock:
+            host_health = {**health, "state": "healthy", "error": ""}
+            host_connected = True
+    except Exception as exc:
+        with lock:
+            host_connected = False
+            host_health = {"state": "error", "error": str(exc)}
+        publish({"type": "status", "status": status()})
+        raise RuntimeError(str(exc)) from exc
+    publish({"type": "status", "status": status()})
+    return {"connected": True, "health": host_health}
 
 
-def lidar_worker() -> None:
+def disconnect_host() -> dict[str, Any]:
+    global host_connected, host_health, robot_armed, dog_connection
+    global continuous_deadline, continuous_target
+    errors: list[str] = []
+    try:
+        stop_lidar()
+    except Exception as exc:
+        errors.append(f"LiDAR cleanup: {exc}")
+    try:
+        stop_robot(disconnect=True)
+    except Exception as exc:
+        errors.append(f"XGO cleanup: {exc}")
+    finally:
+        with motion_lock:
+            robot_armed = False
+            dog_connection = None
+            continuous_deadline = None
+            continuous_target = (0.0, 0.0)
+        with lock:
+            host_connected = False
+            host_health = {"state": "error", "error": "; ".join(errors)} if errors else {
+                "state": "disconnected", "error": ""}
+        publish({"type": "status", "status": status()})
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    return {"connected": False, "lidar": odom_state, "robot": {"stopped": True, "connected": False}}
+
+
+def lidar_worker(initial_process: Any = None) -> None:
     global odom_process, odom_state, latest_odom, latest_odom_received_at
     global latest_odom_quality_ok, latest_odom_quality_reason
-    global remote_odom_pid
-    command = (
-        f"PYTHONPATH={BREEZY_PATH} "
-        "python3 -u - --continuous"
-    )
-    with lock:
-        odom_state = "starting"
-    publish({"type": "status", "status": status()})
+    process = initial_process
+    failed = False
     try:
-        for attempt in range(1, LIDAR_MAX_ATTEMPTS + 1):
-            if odom_stop.is_set():
-                break
-            process: subprocess.Popen[bytes] | None = None
-            frame_count = 0
-            remote_pid: int | None = None
-            reader_done = False
-            last_frame_at = time.monotonic()
-            try:
-                with ODOM_SCRIPT.open("rb") as source:
-                    process = subprocess.Popen(
-                        ["ssh", "-T", "-o", "ConnectTimeout=5", "-o", "ProxyCommand=none",
-                         "-o", "ProxyJump=none", "-F", str(SSH_CONFIG), HOST, command],
-                        stdin=source,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        text=False,
-                        bufsize=0,
-                        start_new_session=True,
-                    )
-                with lock:
-                    odom_process = process
-                    odom_state = "running"
-                publish({"type": "status", "status": status()})
-                assert process.stdout is not None
-                stdout_buffer = bytearray()
-                while True:
-                    if odom_stop.is_set():
-                        break
-                    ready, _, _ = select.select([process.stdout.fileno()], [], [], 0.5)
-                    if not ready:
-                        if time.monotonic() - last_frame_at > (LIDAR_FRAME_TIMEOUT if frame_count else LIDAR_START_TIMEOUT):
-                            publish({"type": "log", "message": "LiDAR 会话超时，正在重启读取会话。"})
-                            break
-                        if process.poll() is not None:
-                            break
-                        continue
-                    chunk = os.read(process.stdout.fileno(), 4096)
-                    if not chunk:
-                        break
-                    stdout_buffer.extend(chunk)
-                    while b"\n" in stdout_buffer:
-                        raw_line, _, remainder = stdout_buffer.partition(b"\n")
-                        stdout_buffer = bytearray(remainder)
-                        line = raw_line.decode("utf-8", errors="replace")
-                        if line.startswith(PREFIX):
-                            try:
-                                record = json.loads(line[len(PREFIX):])
-                            except json.JSONDecodeError:
-                                continue
-                            if record.get("event") == "started":
-                                try:
-                                    remote_pid = int(record["pid"])
-                                except (KeyError, TypeError, ValueError):
-                                    remote_pid = None
-                                with lock:
-                                    remote_odom_pid = remote_pid
-                                telemetry("lidar_remote_started", pid=remote_pid)
-                            elif record.get("event") == "frame":
-                                frame_count += 1
-                                last_frame_at = time.monotonic()
-                                quality_reasons: list[str] = []
-                                if int(record.get("valid_points", 0)) < MIN_VALID_POINTS:
-                                    quality_reasons.append("too few valid LiDAR points")
-                                if int(record.get("valid_bins", 0)) < MIN_VALID_BINS:
-                                    quality_reasons.append("too few valid LiDAR bins")
-                                telemetry("odometry", index=record.get("index"), x_m=record.get("x_m"),
-                                          y_m=record.get("y_m"), yaw_deg=record.get("yaw_deg"),
-                                          valid_points=record.get("valid_points"),
-                                          valid_bins=record.get("valid_bins"),
-                                          scan_frequency_hz=record.get("scan_frequency_hz"))
-                                with lock:
-                                    previous = latest_odom
-                                    previous_at = latest_odom_received_at
-                                    # A user may reposition the dog by hand while
-                                    # navigation is idle. Treat large pose deltas
-                                    # as faults only while a motion lease is active.
-                                    if (continuous_deadline is not None and previous and
-                                            last_frame_at - previous_at <= CONTINUOUS_TTL):
-                                        dx = float(record.get("x_m", 0)) - float(previous.get("x_m", 0))
-                                        dy = float(record.get("y_m", 0)) - float(previous.get("y_m", 0))
-                                        dh = (float(record.get("yaw_deg", 0)) - float(previous.get("yaw_deg", 0)) + 180) % 360 - 180
-                                        if math.hypot(dx, dy) > 0.10 or abs(dh) > 15:
-                                            quality_reasons.append("odometry jump exceeded per-frame limit")
-                                    record["quality_ok"] = not quality_reasons
-                                    record["quality_reason"] = "; ".join(quality_reasons)
-                                    latest_odom = record
-                                    latest_odom_received_at = time.monotonic()
-                                    latest_odom_quality_ok = not quality_reasons
-                                    latest_odom_quality_reason = record["quality_reason"] or "ok"
-                                publish({"type": "pose", "pose": record})
-                            elif record.get("event") == "done":
-                                reader_done = True
-                                publish({"type": "reader_done", "frames": record.get("frame_count")})
-                        else:
-                            clean = line.strip()
-                            if clean:
-                                publish({"type": "log", "message": clean[-240:]})
-                code = process.poll()
-                if code is None:
-                    try:
-                        os.killpg(process.pid, 15)
-                    except ProcessLookupError:
-                        pass
-                    code = process.wait(timeout=3)
-                if code == 0:
-                    reader_done = True
-                if frame_count and code == 0:
-                    break
-                if attempt < LIDAR_MAX_ATTEMPTS and not odom_stop.is_set():
-                    publish({"type": "log", "message": f"LiDAR 会话第 {attempt} 次结束，{attempt + 1}/{LIDAR_MAX_ATTEMPTS} 次重试。"})
-                    time.sleep(1.0)
-            finally:
-                if process is not None and process.poll() is None:
-                    try:
-                        os.killpg(process.pid, 15)
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        process.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        try:
-                            os.killpg(process.pid, 9)
-                        except ProcessLookupError:
-                            pass
-                if remote_pid is not None and not reader_done:
-                    terminate_remote_reader(remote_pid)
-                with lock:
-                    odom_process = None
-                    if remote_odom_pid == remote_pid:
-                        remote_odom_pid = None
-        if not odom_stop.is_set() and attempt >= LIDAR_MAX_ATTEMPTS:
-            publish({"type": "error", "message": "LiDAR 连续会话失败；请检查雷达状态后重试。"})
+        assert process is not None and process.stdout is not None
+        buffer = bytearray()
+        while not odom_stop.is_set():
+            if process.poll() is not None:
+                raise RuntimeError(f"LiDAR process exited with status {process.poll()}")
+            if hasattr(process.stdout, "fileno"):
+                ready, _, _ = select.select([process.stdout.fileno()], [], [], 0.5)
+                if not ready:
+                    continue
+                chunk = os.read(process.stdout.fileno(), 4096)
+            else:
+                chunk = process.stdout.read(4096)
+            if not chunk:
+                if process.poll() is not None:
+                    raise RuntimeError(f"LiDAR process exited with status {process.poll()}")
+                continue
+            buffer.extend(chunk)
+            while b"\n" in buffer:
+                raw, _, remainder = buffer.partition(b"\n")
+                buffer = bytearray(remainder)
+                line = raw.decode("utf-8", errors="replace")
+                if not line.startswith(PREFIX):
+                    if line.strip():
+                        publish({"type": "log", "message": line.strip()[-240:]})
+                    continue
+                try:
+                    record = json.loads(line[len(PREFIX):])
+                except json.JSONDecodeError:
+                    continue
+                if record.get("event") == "frame":
+                    last_frame_at = time.monotonic()
+                    quality_reasons: list[str] = []
+                    if int(record.get("valid_points", 0)) < MIN_VALID_POINTS:
+                        quality_reasons.append("too few valid LiDAR points")
+                    if int(record.get("valid_bins", 0)) < MIN_VALID_BINS:
+                        quality_reasons.append("too few valid LiDAR bins")
+                    telemetry("odometry", index=record.get("index"), x_m=record.get("x_m"),
+                              y_m=record.get("y_m"), yaw_deg=record.get("yaw_deg"),
+                              valid_points=record.get("valid_points"), valid_bins=record.get("valid_bins"),
+                              scan_frequency_hz=record.get("scan_frequency_hz"))
+                    with lock:
+                        previous = latest_odom
+                        previous_at = latest_odom_received_at
+                        if (continuous_deadline is not None and previous and
+                                last_frame_at - previous_at <= CONTINUOUS_TTL):
+                            dx = float(record.get("x_m", 0)) - float(previous.get("x_m", 0))
+                            dy = float(record.get("y_m", 0)) - float(previous.get("y_m", 0))
+                            dh = (float(record.get("yaw_deg", 0)) - float(previous.get("yaw_deg", 0)) + 180) % 360 - 180
+                            if math.hypot(dx, dy) > 0.10 or abs(dh) > 15:
+                                quality_reasons.append("odometry jump exceeded per-frame limit")
+                        record["quality_ok"] = not quality_reasons
+                        record["quality_reason"] = "; ".join(quality_reasons)
+                        latest_odom = record
+                        latest_odom_received_at = time.monotonic()
+                        latest_odom_quality_ok = not quality_reasons
+                        latest_odom_quality_reason = record["quality_reason"] or "ok"
+                    publish({"type": "pose", "pose": record})
+                elif record.get("event") == "done":
+                    publish({"type": "reader_done", "frames": record.get("frame_count")})
     except Exception as exc:
-        publish({"type": "error", "message": f"LiDAR reader: {type(exc).__name__}: {exc}"})
+        if not odom_stop.is_set():
+            failed = True
+            latest_odom_quality_reason = str(exc)
+            publish({"type": "error", "message": f"LiDAR reader: {type(exc).__name__}: {exc}"})
     finally:
         if process is not None and process.poll() is None:
             process.terminate()
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+                process.kill(); process.wait()
+        if process is not None and getattr(process, "stdout", None) is not None:
+            process.stdout.close()
         with lock:
             odom_process = None
-            odom_state = "idle"
+            odom_state = "error" if failed else "idle"
         publish({"type": "status", "status": status()})
 
 
 def stop_lidar() -> None:
-    global odom_state
+    global odom_state, odom_process
     with lock:
         process = odom_process
         running = odom_thread is not None and odom_thread.is_alive()
@@ -286,8 +310,58 @@ def stop_lidar() -> None:
             telemetry("lidar_stop")
     if process is not None and process.poll() is None:
         process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        stdout = getattr(process, "stdout", None)
+        if stdout is not None:
+            stdout.close()
+        with lock:
+            odom_process = None
+            odom_state = "idle"
+        publish({"type": "status", "status": status()})
+    thread = odom_thread
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=3)
+    with lock:
+        if odom_state == "stopping":
+            odom_state = "idle"
     if running:
         publish({"type": "status", "status": status()})
+
+
+def start_lidar() -> None:
+    global odom_thread, odom_state, latest_odom, latest_odom_received_at
+    global latest_odom_quality_ok, latest_odom_quality_reason, odom_process, odom_thread
+    if not host_connected:
+        raise RuntimeError("connect to the host and confirm local device health first")
+    with lock:
+        if not host_connected:
+            raise RuntimeError("connect to the host and confirm local device health first")
+        if odom_thread is not None and odom_thread.is_alive():
+            raise RuntimeError("LiDAR stream already running")
+        if odom_state not in {"idle", "error"}:
+            raise RuntimeError(f"LiDAR cannot start while {odom_state}")
+        odom_thread = None
+        odom_stop.clear()
+        latest_odom = None
+        latest_odom_received_at = 0.0
+        latest_odom_quality_ok = False
+        latest_odom_quality_reason = "waiting for first LiDAR frame"
+        odom_state = "starting"
+        try:
+            process = lidar_adapter.start(None, None)
+        except Exception as exc:
+            odom_state = "error"
+            latest_odom_quality_reason = str(exc)
+            publish({"type": "error", "message": f"LiDAR start failed: {exc}"})
+            raise RuntimeError(f"LiDAR start failed: {exc}") from exc
+        odom_process = process
+        odom_state = "running"
+        odom_thread = threading.Thread(target=lidar_worker, args=(process,), daemon=True)
+        odom_thread.start()
 
 
 def connect_robot(confirmed: bool) -> dict[str, Any]:
@@ -296,10 +370,7 @@ def connect_robot(confirmed: bool) -> dict[str, Any]:
         raise ValueError("operator confirmation is required")
     with motion_lock:
         if dog_connection is None:
-            sys.path.insert(0, str(ROOT / "scripts"))
-            from robotdog_repl import RobotDogConnection
-
-            dog_connection = RobotDogConnection(SSH_CONFIG, HOST)
+            dog_connection = xgo_adapter.connect()
         robot_armed = True
     publish({"type": "status", "status": status()})
     return {"connected": True, "armed": True,
@@ -502,24 +573,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload = self.read_json()
             if self.path == "/api/lidar/start":
-                global odom_thread, latest_odom, latest_odom_received_at
-                global latest_odom_quality_ok, latest_odom_quality_reason
-                with lock:
-                    if odom_thread is not None and odom_thread.is_alive():
-                        raise RuntimeError("LiDAR stream already running")
-                    odom_stop.clear()
-                    latest_odom = None
-                    latest_odom_received_at = 0.0
-                    latest_odom_quality_ok = False
-                    latest_odom_quality_reason = "waiting for first LiDAR frame"
-                    odom_thread = threading.Thread(target=lidar_worker, daemon=True)
-                    odom_thread.start()
+                start_lidar()
                 self.send_json({"started": True})
             elif self.path == "/api/lidar/stop":
                 stop_lidar()
-                self.send_json({"stopping": True, "message": "LiDAR reader is closing; the bounded run may take a moment to stop."})
+                self.send_json({"stopped": True, "message": "Local LiDAR reader stopped and resources released."})
             elif self.path == "/api/robot/connect":
                 self.send_json(connect_robot(bool(payload.get("confirmed"))))
+            elif self.path == "/api/host/connect":
+                self.send_json(connect_host())
+            elif self.path == "/api/host/disconnect":
+                self.send_json(disconnect_host())
             elif self.path == "/api/robot/stop":
                 self.send_json(stop_robot())
             elif self.path == "/api/robot/disconnect":
@@ -542,9 +606,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def close_robot() -> None:
-    global dog_connection
+    global dog_connection, robot_armed
     connection = dog_connection
     dog_connection = None
+    robot_armed = False
     if connection is not None:
         try:
             connection.close()
