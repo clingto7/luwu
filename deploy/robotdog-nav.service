@@ -1,0 +1,22 @@
+[Unit]
+Description=Robotdog navigation web panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=luwu
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/robotdog-nav
+EnvironmentFile=/etc/robotdog-nav.env
+ExecStart=/usr/bin/python3 /opt/robotdog-nav/scripts/robotdog_nav_web.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/tmp
+
+[Install]
+WantedBy=multi-user.target
