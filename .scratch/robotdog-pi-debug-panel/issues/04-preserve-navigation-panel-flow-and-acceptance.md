@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: ready-for-human
 Category: enhancement
 Labels: wayfinder:map
 Parent: ../spec.md
