@@ -11,12 +11,24 @@ async function page(){
   vm.runInContext([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1],ctx);await new Promise(r=>setImmediate(r));
   return{nodes,ctx,requests,get source(){return source},get lastBlob(){return lastBlob},failHost(){hostShouldFail=true}};
 }
-test('host connection enables local lidar without touching XGO and disconnect releases it',async()=>{
+test('host, LiDAR, XGO arm and navigation remain distinct through SSE updates',async()=>{
  const p=await page();assert.equal(p.nodes.startLidar.disabled,true);p.nodes.heading.value='37';p.nodes.connectHost.onclick();await new Promise(r=>setImmediate(r));
  assert.ok(p.requests.some(x=>x[0]==='/api/host/connect'));assert.equal(p.nodes.startLidar.disabled,false);assert.equal(p.nodes.connectRobot.disabled,false);assert.equal(p.nodes.heading.value,'37');
  const status={type:'status',status:{lidar:'idle',host_connected:true,host_health:{state:'healthy'},robot_armed:false,pose_quality_ok:false,pose_quality_reason:'waiting for first LiDAR frame'}};
  p.source.onmessage({data:JSON.stringify(status)});p.nodes.startLidar.onclick();await new Promise(r=>setImmediate(r));
  const start=p.requests.find(x=>x[0]==='/api/lidar/start');assert.ok(start);assert.deepEqual(JSON.parse(start[1].body),{});assert.equal(p.nodes.heading.value,'37');
+ assert.equal(p.requests.some(x=>x[0]==='/api/robot/connect'),false);assert.equal(p.nodes.robotState.textContent,'XGO 未设防。');assert.match(p.nodes.hostState.textContent,/主机已连接/);
+ const session=vm.runInContext('anchorSessionId',p.ctx);assert.equal(session,1);
+ for(let i=0;i<10;i++)p.source.onmessage({data:JSON.stringify({type:'pose',session_id:session,pose:{x_m:0,y_m:0,yaw_deg:0,valid_points:200,valid_bins:120,index:i}})});
+ vm.runInContext('path=[[7,52],[8,51]]',p.ctx);
+ p.nodes.safeCheck.checked=true;p.nodes.connectRobot.onclick();await new Promise(r=>setImmediate(r));
+ const arm=p.requests.find(x=>x[0]==='/api/robot/connect');assert.ok(arm);assert.deepEqual(JSON.parse(arm[1].body),{confirmed:true});assert.match(p.nodes.robotState.textContent,/已连接并设防/);
+ vm.runInContext('navActive=true;renderRobotState("连续闭环导航中")',p.ctx);assert.match(p.nodes.robotState.textContent,/导航中/);
+ p.source.onmessage({data:JSON.stringify({...status,status:{...status.status,lidar:'running',robot_armed:true,pose_quality_ok:true,pose_quality_reason:'ok'}})});
+ assert.match(p.nodes.robotState.textContent,/导航中/);assert.match(p.nodes.lidarState.textContent,/运行中/);
+ vm.runInContext('stopNavigation("测试停止")',p.ctx);await new Promise(r=>setImmediate(r));
+ const stops=p.requests.filter(x=>x[0]==='/api/robot/stop');assert.equal(stops.length,1);
+ await p.nodes.stopLidar.onclick();assert.equal(p.requests.filter(x=>x[0]==='/api/lidar/stop').length,1);
 });
 test('host-connect failure keeps lidar disabled and can retry',async()=>{
  const p=await page();p.failHost();p.nodes.connectHost.onclick();await new Promise(r=>setImmediate(r));assert.equal(p.nodes.startLidar.disabled,true);
