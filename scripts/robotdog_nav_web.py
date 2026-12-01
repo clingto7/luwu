@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import base64
+import hmac
+import ipaddress
 import json
 import math
 import os
@@ -401,6 +404,31 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: object) -> None:
         sys.stderr.write("[nav-web] " + fmt % args + "\n")
 
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        username = getattr(self.server, "auth_username", "")
+        password = getattr(self.server, "auth_password", "")
+        authorization = self.headers.get("Authorization", "")
+        supplied_user = supplied_password = ""
+        scheme, _, encoded = authorization.partition(" ")
+        if scheme.lower() == "basic":
+            try:
+                decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+                supplied_user, _, supplied_password = decoded.partition(":")
+            except (ValueError, UnicodeDecodeError):
+                pass
+        if not (hmac.compare_digest(supplied_user, username) and
+                hmac.compare_digest(supplied_password, password)):
+            self.close_connection = True
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="Robotdog navigation"')
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return False
+        return True
+
     def send_json(self, data: dict[str, Any], code: int = 200) -> None:
         body = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(code)
@@ -524,16 +552,35 @@ def close_robot() -> None:
             print(f"[nav-web] close robot: {exc}", file=sys.stderr)
 
 
+def make_server(bind: str, port: int, username: str, password: str) -> ThreadingHTTPServer:
+    if not username or not password:
+        raise ValueError("ROBOTDOG_NAV_USERNAME and ROBOTDOG_NAV_PASSWORD must be configured")
+    try:
+        address = ipaddress.ip_address(bind.split("%", 1)[0])
+    except ValueError as exc:
+        raise ValueError("ROBOTDOG_NAV_BIND must be a private or loopback IP address") from exc
+    if address.is_unspecified or not (address.is_private or address.is_loopback or address.is_link_local):
+        raise ValueError("ROBOTDOG_NAV_BIND must be a private or loopback IP address, not a wildcard/public address")
+    server = ThreadingHTTPServer((bind, port), Handler)
+    server.auth_username = username
+    server.auth_password = password
+    server.daemon_threads = True
+    return server
+
+
 def main() -> None:
     import atexit
 
     atexit.register(close_robot)
     watchdog = threading.Thread(target=continuous_watchdog, name="continuous-watchdog", daemon=True)
     watchdog.start()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    server.daemon_threads = True
-    print(f"Robotdog navigation UI: http://127.0.0.1:{PORT}")
-    print("Loopback only. No hardware starts until you click Connect/arm or Start LiDAR.")
+    bind = os.environ.get("ROBOTDOG_NAV_BIND", "127.0.0.1")
+    port = int(os.environ.get("ROBOTDOG_NAV_PORT", str(PORT)))
+    server = make_server(bind, port, os.environ.get("ROBOTDOG_NAV_USERNAME", ""),
+                         os.environ.get("ROBOTDOG_NAV_PASSWORD", ""))
+    display_host = f"[{bind}]" if ":" in bind else bind
+    print(f"Robotdog navigation UI: http://{display_host}:{port}")
+    print("HTTP Basic authentication enabled; hardware starts only through panel actions.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
