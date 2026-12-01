@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import json
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -50,6 +51,7 @@ class RobotDogNavHttpTests(unittest.TestCase):
             ("/", "text/html"),
             ("/grid_nav.js", "text/javascript"),
             ("/curve_controller.js", "text/javascript"),
+            ("/pose_anchor.js", "text/javascript"),
             ("/maps/sample-3x3-one-obstacle.json", "application/json"),
             ("/api/status", "application/json"),
         ):
@@ -57,7 +59,10 @@ class RobotDogNavHttpTests(unittest.TestCase):
                 response = self.request(path)
                 self.assertEqual(response.status, 200)
                 self.assertIn(content_type, response.headers["Content-Type"])
-                self.assertGreater(len(response.read()), 0)
+                body = response.read()
+                self.assertGreater(len(body), 0)
+                if path == "/api/status":
+                    self.assertIn("lidar_session_id", json.loads(body))
 
     def test_browser_credentials_protect_page_assets_sse_and_api(self) -> None:
         for path, method in (("/", "GET"), ("/grid_nav.js", "GET"),

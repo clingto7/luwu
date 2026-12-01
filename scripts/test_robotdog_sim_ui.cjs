@@ -14,7 +14,7 @@ async function page(){
     document:{getElementById:id=>nodes[id],querySelectorAll:s=>s==='button,input'?Object.values(nodes).filter(n=>['BUTTON','INPUT'].includes(n.tagName)):[]},
     performance:{now:()=>now},setTimeout:()=>0,setInterval:fn=>{const id=timers.size+1;timers.set(id,fn);return id},clearInterval:id=>timers.delete(id),
     EventSource:class{},fetch:async(url,options)=>{requests.push([url,options]);return{ok:true,json:async()=>JSON.parse(fs.readFileSync(base+'maps/sample-3x3-one-obstacle.json','utf8'))}},window:{}});
-  for(const name of ['grid_nav.js','curve_controller.js'])vm.runInContext(fs.readFileSync(base+name,'utf8'),ctx);
+  for(const name of ['grid_nav.js','curve_controller.js','pose_anchor.js'])vm.runInContext(fs.readFileSync(base+name,'utf8'),ctx);
   vm.runInContext([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1],ctx);
   await new Promise(resolve=>setImmediate(resolve));
   return{nodes,ctx,requests,tick:()=>{now+=50;for(const fn of [...timers.values()])fn()},timers};

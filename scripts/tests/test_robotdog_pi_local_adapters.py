@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import json
 import os
 import sys
 import threading
@@ -204,7 +205,7 @@ class LocalHttpApiTests(unittest.TestCase):
         cls.originals = {name: getattr(nav, name) for name in (
             "host_adapter", "lidar_adapter", "xgo_adapter", "host_connected", "host_health",
             "robot_armed", "dog_connection", "odom_state", "odom_process", "odom_thread",
-            "odom_stop", "latest_odom", "latest_odom_received_at", "latest_odom_quality_ok",
+            "odom_stop", "odom_session_id", "latest_odom", "latest_odom_received_at", "latest_odom_quality_ok",
             "latest_odom_quality_reason")}
         nav.host_adapter, nav.lidar_adapter, nav.xgo_adapter = cls.host, cls.lidar, cls.xgo
         nav.host_connected, nav.host_health = False, {}
@@ -275,10 +276,15 @@ class LocalHttpApiTests(unittest.TestCase):
         self.request("/api/host/connect", {})
         first = self.request("/api/lidar/start", {})
         self.assertEqual(first.status, 200)
+        first_session = json.loads(first.read())["session_id"]
         deadline = time.monotonic() + 1
         while nav.latest_odom is None and time.monotonic() < deadline:
             time.sleep(.01)
         self.assertIsNotNone(nav.latest_odom)
+        pose_events = [event for event in nav.events if event.get("type") == "pose"]
+        self.assertTrue(pose_events)
+        self.assertEqual(pose_events[-1]["session_id"], first_session)
+        self.assertEqual(nav.status()["lidar_session_id"], first_session)
         self.assertEqual(nav.status()["lidar"], "running")
         self.request("/api/lidar/stop", {})
         deadline = time.monotonic() + 1
@@ -287,6 +293,8 @@ class LocalHttpApiTests(unittest.TestCase):
         self.assertEqual(nav.status()["lidar"], "idle")
         second = self.request("/api/lidar/start", {})
         self.assertEqual(second.status, 200)
+        second_session = json.loads(second.read())["session_id"]
+        self.assertGreater(second_session, first_session)
         self.assertGreaterEqual(self.lidar.started, 2)
 
     def test_disconnect_releases_lidar_and_xgo_then_reconnect_creates_new_xgo(self):

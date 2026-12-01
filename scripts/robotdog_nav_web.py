@@ -41,6 +41,7 @@ motion_lock = threading.Lock()
 events: deque[dict[str, Any]] = deque(maxlen=300)
 subscribers: set[queue.Queue[dict[str, Any]]] = set()
 odom_state = "idle"
+odom_session_id = 0
 odom_process: subprocess.Popen[str] | None = None
 odom_thread: threading.Thread | None = None
 odom_stop = threading.Event()
@@ -88,6 +89,7 @@ def status() -> dict[str, Any]:
     with lock:
         return {
             "lidar": odom_state,
+            "lidar_session_id": odom_session_id,
             "pose": latest_odom,
             "pose_quality_ok": latest_odom_quality_ok,
             "pose_quality_reason": latest_odom_quality_reason,
@@ -214,7 +216,7 @@ def disconnect_host() -> dict[str, Any]:
     return {"connected": False, "lidar": odom_state, "robot": {"stopped": True, "connected": False}}
 
 
-def lidar_worker(initial_process: Any = None) -> None:
+def lidar_worker(initial_process: Any = None, session_id: int = 0) -> None:
     global odom_process, odom_state, latest_odom, latest_odom_received_at
     global latest_odom_quality_ok, latest_odom_quality_reason
     process = initial_process
@@ -276,14 +278,14 @@ def lidar_worker(initial_process: Any = None) -> None:
                         latest_odom_received_at = time.monotonic()
                         latest_odom_quality_ok = not quality_reasons
                         latest_odom_quality_reason = record["quality_reason"] or "ok"
-                    publish({"type": "pose", "pose": record})
+                    publish({"type": "pose", "pose": record, "session_id": session_id})
                 elif record.get("event") == "done":
                     publish({"type": "reader_done", "frames": record.get("frame_count")})
     except Exception as exc:
         if not odom_stop.is_set():
             failed = True
             latest_odom_quality_reason = str(exc)
-            publish({"type": "error", "message": f"LiDAR reader: {type(exc).__name__}: {exc}"})
+            publish({"type": "error", "message": f"LiDAR reader: {type(exc).__name__}: {exc}", "session_id": session_id})
     finally:
         if process is not None and process.poll() is None:
             process.terminate()
@@ -332,9 +334,9 @@ def stop_lidar() -> None:
         publish({"type": "status", "status": status()})
 
 
-def start_lidar() -> None:
+def start_lidar() -> int:
     global odom_thread, odom_state, latest_odom, latest_odom_received_at
-    global latest_odom_quality_ok, latest_odom_quality_reason, odom_process, odom_thread
+    global latest_odom_quality_ok, latest_odom_quality_reason, odom_process, odom_thread, odom_session_id
     if not host_connected:
         raise RuntimeError("connect to the host and confirm local device health first")
     with lock:
@@ -344,6 +346,8 @@ def start_lidar() -> None:
             raise RuntimeError("LiDAR stream already running")
         if odom_state not in {"idle", "error"}:
             raise RuntimeError(f"LiDAR cannot start while {odom_state}")
+        odom_session_id += 1
+        session_id = odom_session_id
         odom_thread = None
         odom_stop.clear()
         latest_odom = None
@@ -356,12 +360,14 @@ def start_lidar() -> None:
         except Exception as exc:
             odom_state = "error"
             latest_odom_quality_reason = str(exc)
-            publish({"type": "error", "message": f"LiDAR start failed: {exc}"})
+            publish({"type": "error", "message": f"LiDAR start failed: {exc}", "session_id": session_id})
             raise RuntimeError(f"LiDAR start failed: {exc}") from exc
         odom_process = process
         odom_state = "running"
-        odom_thread = threading.Thread(target=lidar_worker, args=(process,), daemon=True)
+        publish({"type": "status", "status": status()})
+        odom_thread = threading.Thread(target=lidar_worker, args=(process, session_id), daemon=True)
         odom_thread.start()
+        return session_id
 
 
 def connect_robot(confirmed: bool) -> dict[str, Any]:
@@ -516,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length) or b"{}")
 
     def do_GET(self) -> None:
-        if self.path in {"/curve_controller.js", "/grid_nav.js"}:
+        if self.path in {"/curve_controller.js", "/grid_nav.js", "/pose_anchor.js"}:
             data = (PAGE.parent / self.path[1:]).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript; charset=utf-8")
@@ -573,8 +579,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload = self.read_json()
             if self.path == "/api/lidar/start":
-                start_lidar()
-                self.send_json({"started": True})
+                session_id = start_lidar()
+                self.send_json({"started": True, "session_id": session_id})
             elif self.path == "/api/lidar/stop":
                 stop_lidar()
                 self.send_json({"stopped": True, "message": "Local LiDAR reader stopped and resources released."})
