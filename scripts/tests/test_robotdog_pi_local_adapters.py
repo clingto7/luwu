@@ -297,6 +297,58 @@ class LocalHttpApiTests(unittest.TestCase):
         self.assertGreater(second_session, first_session)
         self.assertGreaterEqual(self.lidar.started, 2)
 
+    def test_fake_http_sse_lidar_anchor_arm_navigation_and_stop_flow(self):
+        # Consume the actual HTTP/SSE contract while all hardware adapters are fakes.
+        self.assertEqual(self.request("/api/lidar/start", {}).status, 409)
+        self.assertEqual(self.request("/api/host/connect", {}).status, 200)
+        self.assertEqual(self.xgo.events, [])
+        self.assertEqual(self.request("/api/lidar/start", {}).status, 200)
+        deadline = time.monotonic() + 1
+        while nav.latest_odom is None and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertIsNotNone(nav.latest_odom)
+        self.assertEqual(nav.status()["lidar"], "running")
+        self.assertEqual(self.xgo.events, [])
+
+        # Read the initial SSE status; it reports host, LiDAR and unarmed XGO separately.
+        token = base64.b64encode(b"student:secret").decode()
+        request = Request(self.base + "/api/events", headers={"Authorization": "Basic " + token})
+        with urlopen(request, timeout=2) as response:
+            self.assertIn("text/event-stream", response.headers["Content-Type"])
+            line = response.readline()
+            self.assertTrue(line.startswith(b"data:"))
+            event = json.loads(line[len(b"data:"):])
+            self.assertEqual(response.readline(), b"\n")
+        self.assertEqual(event["type"], "status")
+        self.assertTrue(event["status"]["host_connected"])
+        self.assertEqual(event["status"]["lidar"], "running")
+        self.assertFalse(event["status"]["robot_armed"])
+        # The HTTP status endpoint shares the same discrete lifecycle snapshot.
+        snapshot = self.request("/api/status").read()
+        state = json.loads(snapshot)
+        self.assertTrue(state["host_connected"])
+        self.assertEqual(state["lidar"], "running")
+        self.assertFalse(state["robot_armed"])
+        self.assertFalse(state["robot_connected"])
+
+        self.assertEqual(self.request("/api/robot/connect", {"confirmed": True}).status, 200)
+        self.assertTrue(nav.status()["robot_armed"])
+        nav.latest_odom_quality_ok = True
+        nav.latest_odom_received_at = time.monotonic()
+        result = self.request("/api/continuous", {"vx": 10, "yaw": -7, "ttl": .8})
+        self.assertEqual(result.status, 200)
+        self.assertEqual(self.xgo.connections[-1].events[-1],
+                         ("send", {"command": "continuous", "vx": 10.0, "vy": 0, "vyaw": -7.0}))
+        # Preserve established explicit robot-stop and separate LiDAR-stop semantics.
+        self.assertEqual(self.request("/api/robot/stop", {}).status, 200)
+        self.assertEqual(self.xgo.connections[-1].events[-1], ("send", {"command": "stop"}))
+        self.assertFalse(nav.status()["robot_armed"])
+        self.assertEqual(self.request("/api/lidar/stop", {}).status, 200)
+        deadline = time.monotonic() + 1
+        while nav.status()["lidar"] != "idle" and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertEqual(nav.status()["lidar"], "idle")
+
     def test_disconnect_releases_lidar_and_xgo_then_reconnect_creates_new_xgo(self):
         self.assertEqual(self.request("/api/host/connect", {}).status, 200)
         self.assertEqual(self.request("/api/robot/connect", {"confirmed": True}).status, 200)
