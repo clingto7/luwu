@@ -2,6 +2,57 @@
 
 This workspace supports a machine-dog course. The near-term engineering goal is to understand and use the robot's interfaces, then build a simple LiDAR-based navigation demo and turn the implementation into next-term teaching material. The robot is a Luwu M-series dog with a Raspberry Pi compute board, XGO-controlled servos, a head display/launcher, and a tail-mounted 2D LiDAR.
 
+## Current control investigation (2026-11-04)
+
+The user's intended navigation behavior is continuous tracking of a smoothed
+A* path using odometry feedback and overlapping translation/yaw commands.
+Supervised one-second probes now demonstrate continuous forward motion and
+simultaneous forward/left-turn motion with normal stopping; the prior pulse
+wrapper imposed an intermediate zero after every command. This supports
+investigating a continuous onboard executor before replacing vendor gait
+control. Closed-loop curve tracking and changing-speed response are not yet
+validated. A two-second forward-to-left-arc trial also transitioned without
+stopping and stopped stably. Direct protocol probes show 0x65 returns the
+preceding query's payload, even firmware ASCII, in valid response frames;
+do not fuse `read_imu()` as inertial data. Separate yaw was sampled at 20 Hz
+in supervised left/right turns and agreed with settled LiDAR angles within
+0.7 degrees, with normal stopping and some transient reverse changes. It is
+a candidate heading observation, not validated gyro or ground truth; absolute
+sensor latency remains unknown. See the
+2026-11-04 probe evidence in `docs/robotdog/README.md` before using that data.
+An offline causal yaw smoother (80 ms exponential time constant) reduces
+reverse steps in both captures with about 50 ms extra t90 versus raw yaw.
+It has wrap/staleness/input validation tests, but is not live or fused into
+navigation; reduced variation is not proven accuracy without ground truth.
+The browser now has a simulation-only continuous curve follower with velocity
+integration, overlapping translation/yaw, acceleration limits, sampled circular
+footprint collision checks, stale-feedback/command stops, and goal slowdown.
+The actual sample map completes in about 42.35 simulated seconds with maximum
+cross-track error 6.26 cm. This ideal kinematic model does not include XGO
+deadbands, gait, sensor noise or the offline yaw smoother; the live hardware
+path remains the original pulse controller. Preview for this session uses
+port 8766; the older process on 8765 was not restarted.
+The continuous executor state machine now has a shadow-only JSONL worker:
+changed targets persist, receive-time leases expire after at most 250 ms,
+and stop/fault/expiry latches the session closed. Seven tests and a temporary
+Pi-side shadow run passed (six updates, two target changes, no intermediate
+stop, expiry after 251.4 ms). It has no hardware adapter or UI integration.
+Before live integration, establish transit-age rejection and calibrate the
+physical v/omega-to-XGO mapping, including yaw deadband while moving.
+Initial one-second combined-motion measurements (forward=10) found yaw=+6
+essentially straight (-0.5°), while +7 and +10 both turned left about 14°.
+Operator confirmed these behaviors and stable stops. Continuous settings
+therefore do not establish continuous proportional curvature response;
+separate steady-state response from start/stop transients before live mapping.
+A supervised four-second moving transition (forward 10; yaw 0→7→10) now
+completed continuously with normal stopping. User saw a tighter latter arc;
+later one-second slope estimates were about 20°/s for both settings, without
+proving identical response. LiDAR/XGO final yaw differed by about 2.93°.
+The user prioritizes actual pose/path-error feedback under slip over precise
+open-loop calibration. Proceed toward a bounded short-curve feedback prototype;
+do not stall on fitting an exact velocity map. Retain explicit limits for
+deadband, command delay, stale pose and sensor disagreement.
+
 ## Language
 
 **Configured scene (预设场景):** A physical test area with marked start and goal and known fixed obstacles. Its map may be built on site or supplied in advance; the route is computed from that map and the dog's estimated position.

@@ -56,6 +56,15 @@ try:
                 method = {"x": dog.move_x, "y": dog.move_y, "yaw": dog.turn}[axis]
                 method(speed, runtime=duration)
                 message = "velocity command finished; axis returned to zero"
+            elif command == "continuous":
+                # Persistent target update: unlike velocity/move, this does not
+                # sleep or zero the axes. The caller must renew targets and
+                # send stop on expiry/fault; worker shutdown also stops below.
+                vx, vy, vyaw = (float(request[k]) for k in ("vx", "vy", "vyaw"))
+                if not all(map(math.isfinite, (vx, vy, vyaw))) or abs(vx) > 10 or abs(vy) > 10 or abs(vyaw) > 10:
+                    raise ValueError("continuous target outside conservative probe limits")
+                dog.move_x(vx); dog.move_y(vy); dog.turn(vyaw)
+                message = "continuous target updated; axes remain commanded until next update or stop"
             elif command == "move":
                 vx, vy, vyaw = float(request["vx"]), float(request["vy"]), float(request["vyaw"])
                 duration = float(request["duration"])

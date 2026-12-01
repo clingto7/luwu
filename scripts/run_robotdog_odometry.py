@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Run bounded, LiDAR-only BreezySLAM on the robot; never opens motion control.
+"""Run LiDAR-only BreezySLAM on the robot; never opens motion control.
 
 Stream to the Pi after deploying the repository's vendored BreezySLAM build:
 
     ssh -F robotdog.ssh.conf robotdog \
       'PYTHONPATH=/home/pi/robotdog-breezyslam/python python3 -u - --duration 10' \
       < scripts/run_robotdog_odometry.py
+
+For supervised web navigation, ``--continuous`` runs until SIGTERM/SIGINT.
 
 Pose is relative to the first scan, in the algorithm's local LiDAR frame.
 The LiDAR-to-body translation and pose-axis signs have not been calibrated.
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import signal
 import statistics
 import sys
@@ -31,9 +34,10 @@ EVENT_PREFIX = "@@ODOM@@"
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--duration", type=float, default=10.0, help="seconds; range 0.1..120")
+    parser.add_argument("--continuous", action="store_true", help="run until SIGTERM/SIGINT")
     parser.add_argument("--points", action="store_true", help="include raw scan points in each frame")
     args = parser.parse_args()
-    if not 0.1 <= args.duration <= 120:
+    if not args.continuous and not 0.1 <= args.duration <= 120:
         parser.error("--duration must be between 0.1 and 120 seconds")
     return args
 
@@ -113,7 +117,8 @@ def main() -> int:
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGHUP, request_stop)
     signal.signal(signal.SIGINT, request_stop)
-    signal.alarm(math.ceil(args.duration) + 15)
+    if not args.continuous:
+        signal.alarm(math.ceil(args.duration) + 15)
     laser = None
     started = False
     frame_count = 0
@@ -125,14 +130,17 @@ def main() -> int:
         started = True
         if not laser.turnOn():
             raise RuntimeError(f"YDLIDAR start failed: {laser.DescribeError()}")
+        # Let the local SSH supervisor terminate this exact remote reader if
+        # the stream stalls or the browser asks us to stop before the bound.
+        emit({"event": "started", "pid": os.getpid()})
 
         odom = RMHC_SLAM(Laser(360, 10, 360, 5000), 600, 6,
                          hole_width_mm=100, random_seed=42,
                          sigma_xy_mm=40, sigma_theta_degrees=5,
                          max_search_iter=1000)
         origin = None
-        end_at = time.monotonic() + args.duration
-        while time.monotonic() < end_at and not STOP_REQUESTED:
+        end_at = None if args.continuous else time.monotonic() + args.duration
+        while (end_at is None or time.monotonic() < end_at) and not STOP_REQUESTED:
             scan = ydlidar.LaserScan()
             if not laser.doProcessSimple(scan):
                 continue

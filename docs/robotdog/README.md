@@ -121,7 +121,7 @@ ssh -F robotdog.ssh.conf robotdog \
   < scripts/run_robotdog_odometry.py
 ```
 
-Use `--points` after `--duration 10` to include full raw frames. Runs are capped at 120 seconds and close the scanner on normal completion or a stop signal. Poses are relative to the first processed scan. Short tests support using the output as the starting pose stream for the preset-scene demo; it is still relative odometry and accumulates drift without map-based correction. The current local-to-map transform uses the measured approximate convention x-forward, y-right, and left turns negative.
+Use `--points` after `--duration 10` to include full raw frames. Bounded standalone runs are capped at 120 seconds. The web supervisor uses `--continuous` and stops the reader on request, stream timeout, or process shutdown; it also terminates the tracked remote PID so the scanner is released. Poses are relative to the first processed scan. Short tests support using the output as the starting pose stream for the preset-scene demo; it is still relative odometry and accumulates drift without map-based correction. The current local-to-map transform uses the measured approximate convention x-forward, y-right, and left turns negative.
 
 Three supervised live runs on 2026-10-11 are preserved under `data/robotdog/2026-10-11/` with conditions in `metadata.json`:
 
@@ -145,6 +145,365 @@ Three supervised live runs on 2026-10-11 are preserved under `data/robotdog/2026
 Three speed-2 one-second forward pulses and one speed-5 one-second forward pulse also stopped normally, but produced movements too small for a useful tape comparison. The live estimator ran at about 10 Hz and computed each update in a few milliseconds. Brief heading errors occurred during turns. The first demo uses a short preset route with a hand-drawn map and start-pose initialization; it does not require map-based relocalization or IMU fusion.
 
 ## Useful local tools
+
+### Continuous-command probe (2026-11-04)
+
+Read-only SSH inspection reconfirmed CM5 Lite, Debian 13, and installed
+`xgolib` distribution 1.1.5. The active `XGO` class is in
+`/usr/local/lib/python3.13/dist-packages/xgolib/__init__.py`. Its `move_x`,
+`move_y`, and `turn` default to `runtime=0`: they send a setting without
+automatically sending zero. With a nonzero runtime, Python sleeps and then
+sends zero. The navigation REPL currently supplies a duration on each call,
+so every navigation pulse deliberately stops its axis.
+
+With explicit operator readiness confirmed, `scripts/probe_robotdog_continuous_turn.py`
+sent five `turn(10)` updates at approximately 0.2-second intervals over one
+second, with no intermediate zero, then stopped. Two trials were observed as
+continuous turning and stable stopping; the second had no observed slip or
+obvious shaking. Firmware reported `M-6.0.2`. The first trial's LiDAR capture
+ended before motion and provides no turn measurement.
+
+The second trial captured 301 LiDAR frames, spanning about 4.81 seconds before
+motion to 25.25 seconds afterward. Median yaw in the preceding second was 0°;
+median yaw 2–5 seconds after the stop was -11.653° and remained at that value
+8–12 seconds after the stop. Negative yaw corresponds to left in the current
+LiDAR convention. During motion yaw ranged from -6.642° to +4.422°, and the
+largest adjacent-frame yaw change over the capture was 5.057°. Thus the trial
+supports continuous command execution and useful post-stop heading, but does
+not validate instantaneous yaw feedback, accurate commanded angular velocity,
+or behavior under changing speed/sign. It is not independent ground truth.
+
+Both serial devices were unowned after the capture. Normal stop was observed;
+no process-crash or hardware-watchdog behavior was tested. Raw captures:
+`/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/covered-turn-sfpft1on/`
+(`odom.jsonl`, `odom.stderr`, `motion.jsonl`).
+
+Follow-up continuous forward and combined forward/yaw trials used the same
+one-second duration and five updates, with operator supervision and clear
+floor confirmed. The probe now accepts `--mode turn|forward|arc` (default
+`turn`), remains dry-run unless `--execute` is passed, and samples XGO sensors
+only before/after motion so serial reads cannot delay the moving loop.
+
+- Forward (`move_x(10)`): operator confirmed continuous forward motion and
+  stable stopping. From pre-motion to 2–5 seconds after stopping, median
+  LiDAR pose changed by x=0.0903 m, y=-0.0084 m, yaw=+0.991° (9.07 cm planar
+  displacement). Capture: `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/forward-4qo3ct3l/`.
+- Arc (`move_x(10)` then `turn(10)` each update, without intermediate zeros):
+  operator confirmed simultaneous forward and left-turn motion and stable
+  stopping. Median pose changed by x=0.0821 m, y=0.0033 m, yaw=-13.989°
+  (8.22 cm planar displacement). Capture:
+  `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/arc-2m4gixy5/`.
+  Each capture contains 200 LiDAR frames and fully covers motion and settling.
+  These results support overlapping axis settings, not calibrated curvature
+  control, arbitrary speed updates, or closed-loop path tracking.
+
+In the arc trial, `read_yaw()` changed from -72.88° to -58.88° (+14.00°),
+matching the magnitude and opposite sign of LiDAR yaw. This single trial does
+not resolve earlier inconsistent yaw readings or establish dynamic accuracy.
+The `read_imu()` reply reported address 0x65 and 24 payload bytes. Its first
+four bytes decode as little-endian floats -72.880058 and -58.875111, matching
+the yaw readings; the remaining bytes were identical
+`302e320000000000000000000000000000000000`. The SDK instead interprets these
+bytes as six int16 inertial fields plus three floats, producing implausible
+accelerations and repeated zero orientation fields. A firmware/SDK payload
+layout mismatch is suspected, not yet proven; do not fuse this array as valid
+acceleration/gyro data. Raw reply buffers are retained in `motion.jsonl`.
+No software was installed or firmware changed; both serial ports were free
+after the trials.
+
+#### Raw feedback diagnosis and moving-command transition
+
+`scripts/probe_robotdog_feedback.py` reads documented registers directly,
+without constructing XGO or writing motion/settings. On firmware M-6.0.2,
+two rounds of `yaw → 0x65 → roll → 0x65 → pitch → 0x65 → firmware → 0x65`
+showed that all eight 0x65 replies retained the preceding query's payload.
+After firmware reads, the alleged inertial packet even began with ASCII
+`M-6.0.2`. These were complete wire frames with the requested address 0x65,
+24 payload bytes, and valid checksums; the Python SDK was bypassed. This
+rules out SDK decoding or host-buffer contamination as the explanation for
+these captures. The device returns stale/non-inertial content at this address;
+the underlying firmware implementation or feature support remains unknown.
+Do not attempt to repair this by interpreting the same payload as six floats.
+Raw evidence: `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/feedback-register-probe.jsonl`.
+
+The motion probe's `--mode transition` keeps forward=10 for two seconds,
+with yaw=0 during the first second and yaw=10 during the second. Ten updates
+at 0.2-second intervals were issued; the first yaw=10 update occurred at
+1.000109 seconds. The operator observed straight motion transitioning into
+a left arc without stopping, followed by stable stopping. LiDAR captured
+200 frames; settled relative displacement was x=0.1894 m, y=-0.0052 m
+(18.95 cm planar), yaw=-15.232°. XGO yaw changed -58.46° → -44.00° (+14.46°).
+This demonstrates one positive-yaw transition while moving, not arbitrary
+curvature tracking, reverse turns, or feedback-loop stability. Separate yaw
+readings still need a dynamic timing/accuracy test before fusion.
+Capture: `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/transition-d1g0esdu/`.
+Normal completion and released serial ports were verified. Four motion modes
+were checked using fake clock/actuator objects for intended command sequence
+and duration; no automatic movement regression tests are run.
+
+#### Dynamic yaw capture (2026-11-04)
+
+`scripts/capture_robotdog_dynamic_yaw.py` uses the validated raw register
+reader for 0x64 yaw on the same serial thread as commands. It records one
+second before motion, one second of ±10 turning with five command updates,
+and four seconds afterward, targeting 20 Hz. During motion, reads have a
+12 ms budget, serial timeout is 3 ms, and a 25 ms deadline margin avoids
+polling near command boundaries. Missing/invalid yaw aborts into stop cleanup.
+Rows are buffered until motion has stopped. These are process-level bounds,
+not an independent hardware watchdog. Default is dry-run; `--direction right`
+selects -10, otherwise +10. The feedback helper must be available as an import
+(the executed SSH bundle loaded it in memory without installation).
+
+Both supervised trials produced continuous turns and stable stops without
+observed anomalies. Results in a left-positive heading convention:
+
+| Trial | Yaw samples | LiDAR frames | Settled XGO yaw delta | Settled LiDAR yaw delta | Stop command elapsed |
+| --- | --- | --- | --- | --- | --- |
+| Left +10 | 120 | 200 | +10.939° | +11.593° | 1.000142 s |
+| Right -10 | 120 | 201 | -12.089° | -12.453° | 1.000163 s |
+
+XGO deltas use median pre-motion yaw and the final sampled second; LiDAR
+deltas use the pre-motion second and 2–5 seconds after stopping. Median UART
+query latency was 2.689/2.696 ms and maximum 7.032/7.176 ms for left/right.
+Nearest-time heading differences over motion plus the first post-stop second
+(sample mismatch under 40 ms) had mean absolute values 0.780°/0.412°.
+These are cross-sensor agreement metrics, not accuracy against ground truth.
+Both signals still had transient reverse steps. XGO's largest reverse steps
+were 1.899°/1.291° in that window. Different sampling rates mean adjacent-step
+magnitudes cannot directly establish which sensor has less noise.
+
+First >1° excursions occurred at 0.703/0.404 seconds for XGO and 0.210/0.391
+seconds for LiDAR; the early left LiDAR excursion was transient. No external
+motion timing or onboard sensor acquisition timestamp was captured, so these
+are not sensor-latency measurements. Do not fit a fixed time offset from them.
+Yaw is a candidate orientation observation; raw gyro remains unavailable and
+naively differentiating yaw is not a validated angular-velocity source.
+
+Logs: `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/dynamic-yaw-hjkqw907/`
+and `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/dynamic-yaw-right-urbzo58_/`.
+Both ports were free after capture. Fake-clock tests verified five updates,
+the normal stop deadline, and immediate stop cleanup on an injected missing
+yaw reply during motion. Firmware and installed SDK were unchanged.
+
+#### Offline causal heading smoothing (2026-11-04)
+
+`scripts/robotdog_heading_filter.py` is an offline candidate, not integrated
+into navigation. It unwraps heading across ±180°, rejects nonfinite or
+non-increasing timestamp inputs, and applies an exponential smoother using
+actual sample intervals (default time constant 0.08 s). Gaps over 0.25 s mark
+the estimate stale; the next observation reinitializes the smoothing history
+instead of pretending to know the missing motion. Reacquisition can jump and
+must not automatically authorize movement. A selectable causal three-sample
+median is available for comparison, but is not the default. No commanded
+turn direction is used to suppress observations, so genuine reversals remain
+possible. This is smoothing, not an IMU/odometry fusion algorithm or a
+validated outlier detector.
+
+Replay both dynamic-yaw captures with `scripts/replay_robotdog_heading.py`.
+Results at identical yaw sample times over motion plus one post-stop second:
+
+| Trial | Raw largest reverse step | EMA 80 ms reverse step | Added t90 vs raw | Final heading change from raw |
+| --- | --- | --- | --- | --- |
+| Left | 1.899° | 1.172° | 0.050 s | +0.0005° |
+| Right | 1.291° | 0.683° | 0.050 s | -0.0306° |
+
+Here t90 is the first three-sample sustained crossing of 90% of the raw yaw's
+final-second median change. It measures response relative to the input, not
+absolute sensor/control latency. Adding median3 before EMA gave reverse steps
+1.181°/0.630° and added t90 of 0.100 s on both runs; the modest additional
+smoothing did not justify doubling measured added delay for this candidate.
+No external ground truth exists, so reduced reverse travel is not proof of
+improved heading accuracy; actual gait-induced body yaw may be smoothed too.
+No threshold was selected to force monotonic motion.
+
+Seven offline tests cover angle wrap, isolated-spike median behavior, true
+direction reversal, causality, stale gaps, invalid timestamps/data, and step
+response. Run with `python3 -m unittest discover -s scripts -p 'test_robotdog_heading_filter.py'`.
+This phase did not connect to or move the robot; the live controller remains
+unchanged.
+
+#### Continuous curve simulation (2026-11-04)
+
+The browser's former waypoint-jump animation is replaced by a local simulation
+that integrates a forward speed and yaw rate at 20 Hz. `web/robotdog_nav/grid_nav.js`
+contains the extracted existing A*/smoothing logic. The simulation-only
+`curve_controller.js` supplies a forward-lookahead path follower, a persistent
+velocity target with acceleration limits and expiry, exact constant-twist
+integration, and sampled circular-footprint collision checks against obstacle
+cells and map boundaries. Units are metres/seconds and radians/seconds, with
+heading clockwise from map north; these are NOT vendor XGO command values.
+
+Defaults: 0.09 m/s maximum speed, 0.25 rad/s maximum yaw rate, 0.18 m lookahead,
+0.12 m/s² acceleration, 0.6 rad/s² angular acceleration, and 0.25 s feedback
+and command freshness limits. These are experimental model settings, not
+calibrated dynamic hardware limits. Speed reduces near the goal and with high
+curvature. An initially misaligned heading can rotate before advancing.
+Collision prediction samples the commanded arc for 0.4 seconds; simulated
+emergency/goal stops set speed to zero immediately and do not model physical
+braking. Infeasible tight routes may stop instead of reaching the goal.
+
+On the provided sample map using real A* and smoothed points, the ideal model
+reaches the goal region in 42.35 simulated seconds (846 integration steps),
+with maximum measured cross-track distance 0.06255 m and all sampled body
+poses collision-free. This is not evidence of real navigation performance:
+actuator deadband, gait dynamics, time delays, measurement noise and the
+offline heading filter are not included.
+
+UI: choose **连续曲线仿真** to see blue simulated trajectory against green
+planned path and live model velocities. **模拟反馈中断** exercises the stale
+pose stop. During simulation map controls and hardware start buttons are
+disabled, and the stop button stops only simulation without a hardware POST.
+Simulation refuses armed/live hardware state and stops if LiDAR becomes active.
+The live pulse-navigation code is unchanged.
+
+Twelve Node tests cover straight/curved paths, goal slowdown/stopping, initial
+reverse heading, feedback/command loss, invalid/future poses, excessive path
+error, body collision guard, actual sample-map completion, and the real page
+handlers under a DOM stub with no motion requests. Run:
+`node --test scripts/test_robotdog_curve.cjs scripts/test_robotdog_sim_ui.cjs`.
+HTTP checks verified the page, both JS assets, map and status endpoint. This
+does not include a real-browser visual inspection. A separate preview server
+was started at `http://127.0.0.1:8766`; its hardware status was disconnected
+and LiDAR idle. The previous server on 8765 was not restarted.
+
+#### Continuous executor shadow validation (2026-11-04)
+
+`scripts/robotdog_continuous_executor.py` contains a driver-injected command
+state machine and a shadow-only JSONL CLI. The CLI never imports XGO or opens
+a serial port and has no hardware execution flag. Input values are vendor
+command units (`vx`, `yaw`, each bounded to ±10), not SI velocities. Example:
+`{"seq":1,"vx":10,"yaw":0,"ttl_s":0.25}`. A changed target is applied without
+an intervening zero; identical targets renew the lease without extra writes.
+
+The worker checks expiry while stdin remains open, stops on EOF, malformed
+input, non-increasing sequence, explicit stop, signal or session timeout,
+and latches closed: subsequent commands cannot restart the session. Lease
+range is 0.05–0.25 s; total session limit defaults to 10 s and is capped at
+15 s by the CLI. Output is buffered until shutdown to avoid stdout blocking
+the active expiry loop. These are software/process-level mechanisms; they do
+not handle process death, a blocked serial driver or a failed stop write.
+
+Seven tests passed, including command renewal/change sequencing, expiry
+latching, invalid input, fixed session deadline, partial driver failure,
+subprocess EOF and expiry with stdin open. A temporary SSH run on the Pi
+(source sent in the command, no installation or remote file writes) received
+six updates: three forward=10/yaw=0, then three forward=10/yaw=10. It recorded
+two target changes, no intermediate stop, and one final stop 0.2514 s after
+the last received update when input was held open without renewal. Log:
+`/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/executor-shadow.jsonl`.
+
+This is not wired into the browser or real actuators. Receive-time expiry
+does not reject packets already delayed in transit; real integration must
+add validated command-age handling and fresh pose checks at the appropriate
+controller boundary. The physical speed/curvature mapping remains uncalibrated,
+especially for combined motion near yaw deadband. Do not translate simulation
+m/s or rad/s into XGO values with an assumed linear scaling.
+
+#### Combined-motion threshold measurements (2026-11-04)
+
+The dynamic-yaw capture now accepts `--forward 0|10` and `--turn-speed 6|7|8|10`
+with existing `--direction left|right`. Motion remains one second with five
+updates and four seconds of post-stop yaw sampling. Fake-clock checks covered
+all allowed signed turn values with forward=10: the two axis settings occur
+on each update without intermediate stopping, and stop occurs after one second.
+
+Three supervised runs kept forward=10 and changed positive yaw command. Each
+started from rest after constructor reset. Operator confirmed normal stable
+stops, clear space before subsequent tests, visible left arcs at +7/+10, and
+essentially straight motion at +6. Settled measurements, left-positive:
+
+| Yaw command | LiDAR planar displacement | LiDAR heading change | XGO heading change |
+| --- | --- | --- | --- |
+| +7 | 8.115 cm | +14.049° | +13.760° |
+| +10 | 9.327 cm | +13.956° | +14.004° |
+| +6 | 9.072 cm | -0.496° | -0.488° |
+
+Each run has 120 yaw samples; LiDAR frame counts were 201, 201, 200. LiDAR
+results use median pose in the pre-motion second and 2–5 seconds after stop;
+XGO uses pre-motion and final sampled second. Raw directories under
+`/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/`:
+`calibration-x10-yaw7-bl5bowsf/`, `calibration-x10-yaw10-l2s4qxaq/`,
+`calibration-x10-yaw6-8qgmkkub/`.
+
+The near-deadband asymmetry previously found in turning alone is not solved
+merely by adding forward motion: positive 6 is ineffective here while 7 and
+10 produce similar short-turn magnitudes. This is initial response evidence,
+not a calibrated velocity/curvature map. One run per setting, start/stop gait
+transients, LiDAR lever arm and lack of independent ground truth prevent
+inferring steady speed from endpoint displacement divided by one second.
+Next isolate steady walking from command-change response before choosing a
+nonlinear mapping or a different gait-control strategy. No live route
+controller or firmware was changed; both serial ports were free afterward.
+
+#### Continuous forward with yaw changes (2026-11-04)
+
+User emphasized that navigation should close the loop on measured pose/path
+error despite slip and command-response variability; response measurements
+should identify usable bounds/deadband/delay rather than seek an exact
+open-loop model. With the operator explicitly confirming at least 0.6 m of
+clear space ahead/left and stop readiness, `capture_robotdog_dynamic_yaw.py
+--profile steady-left` ran this fixed four-second sequence:
+forward=10 throughout; yaw=0 for 1 s, +7 for 1.5 s, +10 for 1.5 s, then stop.
+There were no intermediate stops. The profile adds a command at exactly
+2.5 s alongside the regular 0.2-second updates. Dry-run and fake-clock checks
+verified 21 updates, phase timings, unchanged forward command and one final
+stop. Invalid combinations of this fixed profile with axis options are rejected.
+
+Operator observed continuous motion, stable final stopping, and a noticeably
+tighter turn in the latter phase. Capture contained 180 yaw samples and 200
+LiDAR frames. The stop event occurred at 4.000182 s. Settled LiDAR displacement
+was x=0.3712 m, y=-0.1227 m (39.10 cm net planar displacement, not path length)
+and left turn 54.828°. XGO's settled yaw change was +51.900°. Both ports were
+free afterward. The roughly 2.93° disagreement over this longer turn means
+the sub-degree agreement of earlier short tests must not be generalized.
+
+Median pairwise angular slopes (pairs separated by at least 0.15 s) in windows
+chosen to avoid the immediate command transitions:
+
+| Time after motion start | Command | XGO yaw slope | LiDAR yaw slope |
+| --- | --- | --- | --- |
+| 1.4–2.4 s | forward 10 / yaw +7 | 19.897°/s | 19.373°/s |
+| 2.9–3.9 s | forward 10 / yaw +10 | 20.309°/s | 20.509°/s |
+
+These short windows do not establish steady-state gains. The observed tighter
+arc cannot be judged from angular speed alone (forward speed and transients
+also affect curvature), and there is no external trajectory ground truth.
+Do not infer that +7 and +10 are identical, or that the response is linear.
+The evidence is sufficient to begin a bounded feedback-tracking prototype;
+exact open-loop calibration is not a prerequisite. Preserve persistent
+translation, regulate steering from actual cross-track/heading error, account
+for deadband/delay, and stop on stale or inconsistent feedback before full-route
+trials. This trial itself remained open-loop, not autonomous path following.
+
+Capture: `/Users/m1zu/Documents/tmp/robotdog-continuous-20261104/steady-left-x10-yaw7-10-kb_gs145/`.
+
+#### Continuous navigation execution (2026-11-20)
+
+The supervised navigation path now has a continuous XGO target command in
+`scripts/robotdog_repl.py`: `move_x`, `move_y`, and `turn` are called without
+`runtime`, which the installed xgolib source confirms leaves each axis target
+active until a later update or `stop()`. The old timed `velocity` and `move`
+commands still return their axes to zero and are not used by the continuous
+navigation loop.
+
+The browser route follower now renews `/api/continuous` on each fresh LiDAR
+pose. The backend accepts only bounded XGO units (`vx` and `yaw` within ±10),
+requires a running LiDAR stream with a pose received within 300 ms, and applies
+a 300 ms command lease. An independent server thread sends `stop` when that
+lease expires; navigation stop, disconnect and server shutdown also send
+`stop`. The UI uses forward 10 and turning magnitudes 7–10 based on earlier
+observed command thresholds. This is a conservative field-trial policy, not a
+calibrated mapping from m/s and rad/s to XGO units. Cross-track control remains
+coarse and the ideal simulator is not the live controller.
+
+This code has not been exercised against the physical XGO since the continuous
+navigation wiring was added. Before movement, use the real measured open-area
+map, inspect telemetry and ensure a nearby operator has a physical stop method.
+The host-side lease does not protect against a blocked serial write or kernel
+failure; worker cleanup on SSH EOF is a second software stop path, not an
+independent hardware watchdog. No route should be attempted until the initial
+short supervised run verifies continuous motion, command refresh, lease stop,
+and emergency stop.
 
 - `scripts/inspect_robotdog.sh`: inspect OS, board, Python/XGO, serial devices, and Luwu installation over SSH.
 - `scripts/read_robotdog_lidar.py`: bounded SDK scan reader, streamed to Pi as shown above.
