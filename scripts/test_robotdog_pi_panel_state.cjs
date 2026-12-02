@@ -30,6 +30,19 @@ test('host, LiDAR, XGO arm and navigation remain distinct through SSE updates',a
  const stops=p.requests.filter(x=>x[0]==='/api/robot/stop');assert.equal(stops.length,1);
  await p.nodes.stopLidar.onclick();assert.equal(p.requests.filter(x=>x[0]==='/api/lidar/stop').length,1);
 });
+test('live navigation replans out of the inflation band instead of stopping at current pose',async()=>{
+ const p=await page();
+ vm.runInContext(`
+  mapW=3;mapH=3;cell=.05;cols=60;rows=60;blocked=new Uint8Array(cols*rows);blocked[30*cols+30]=1;
+  start=[10,50];goal=[50,10];pose={x:1.70,y:1.475,h:0};latestRaw={quality_ok:true};poseTimestamp=Date.now();
+  isLive=true;robotArmed=true;navActive=true;path=[];smoothPath=[];lastPlanCellKey="";lastPlanAt=0;driveTick();
+ `,p.ctx);
+ await new Promise(r=>setImmediate(r));
+ assert.ok(p.requests.some(x=>x[0]==='/api/continuous'));
+ assert.equal(p.requests.some(x=>x[0]==='/api/robot/stop'),false);
+ assert.match(p.nodes.planMsg.textContent,/路径先退出膨胀区/);
+ assert.ok(vm.runInContext('escapeSteps>0',p.ctx));
+});
 test('host-connect failure keeps lidar disabled and can retry',async()=>{
  const p=await page();p.failHost();p.nodes.connectHost.onclick();await new Promise(r=>setImmediate(r));assert.equal(p.nodes.startLidar.disabled,true);
 });

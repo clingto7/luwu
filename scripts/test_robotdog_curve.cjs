@@ -63,3 +63,30 @@ test('provided map uses actual A* and smoothing and clears inflated body',()=>{
   assert.equal(sim.reason,'arrived');assert.ok(sim.trail.every(isFree));
   console.log(JSON.stringify({sample_map_seconds:sim.time,max_cross_track_m:sim.maxCrossTrack,steps:sim.history.length}));
 });
+test('live A* escapes an inflated start then keeps the remaining route outside inflation',()=>{
+  const width=20,height=20,blocked=new Uint8Array(width*height),start=[11,10],goal=[16,10];
+  blocked[10*width+10]=1;
+  const result=G.astar(blocked,width,height,start,goal,2.5,{allowStartEscape:true});
+  assert.ok(result.path.length, result.reason);
+  assert.equal(result.escapeSteps,2);
+  assert.equal(blocked[start[1]*width+start[0]],0);
+  for(const [x,y] of result.path)assert.equal(blocked[y*width+x],0);
+  for(const [x,y] of result.path.slice(result.escapeSteps))assert.equal(result.walls[y*width+x],0);
+  assert.equal(result.path[0][0],start[0]);assert.equal(result.path[0][1],start[1]);
+  assert.equal(result.path.at(-1)[0],goal[0]);assert.equal(result.path.at(-1)[1],goal[1]);
+});
+test('inflation escape is live-only and never permits a raw obstacle start or inflated goal',()=>{
+  const width=20,height=20,blocked=new Uint8Array(width*height),start=[11,10],goal=[16,10];
+  blocked[10*width+10]=1;
+  assert.match(G.astar(blocked,width,height,start,goal,2.5).reason,/起点落在障碍膨胀区内/);
+  assert.match(G.astar(blocked,width,height,start,[12,10],2.5,{allowStartEscape:true}).reason,/终点落在障碍膨胀区内/);
+  blocked[start[1]*width+start[0]]=1;
+  assert.match(G.astar(blocked,width,height,start,goal,2.5,{allowStartEscape:true}).reason,/当前位置落在地图障碍格内/);
+});
+test('live inflation escape fails closed when raw obstacles seal the pose in',()=>{
+  const width=15,height=15,blocked=new Uint8Array(width*height),start=[7,7],goal=[2,2];
+  for(const [x,y] of [[6,7],[8,7],[7,6],[7,8]])blocked[y*width+x]=1;
+  const result=G.astar(blocked,width,height,start,goal,1.1,{allowStartEscape:true});
+  assert.equal(result.path.length,0);
+  assert.match(result.reason,/没有不穿过地图障碍的退出路线/);
+});

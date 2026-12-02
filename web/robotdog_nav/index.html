@@ -95,7 +95,7 @@
   <script src="/pose_anchor.js"></script>
   <script>
   const el=id=>document.getElementById(id), canvas=el("map"), ctx=canvas.getContext("2d");
-  let mapW=3,mapH=3,cell=.05,cols=60,rows=60,blocked=new Uint8Array(cols*rows),start=[7,52],goal=[52,7],mode="obstacle",path=[],smoothPath=[],inflated=null,pose=null,poseTimestamp=0,anchor=null,anchorSelection=null,anchorSessionId=null,anchorPending=false,anchorPrevRaw=null,anchorStableCount=0,streamSegment=0,source=null,robotArmed=false,hostConnected=false,navActive=false,commandInFlight=false,awaitingPoseAfter=0,simTimer=null,latestRaw=null,isLive=false,lastTargetKey="",targetRepeats=0,lastPlanCellKey="",lastPlanAt=0,turnStreak=0;
+  let mapW=3,mapH=3,cell=.05,cols=60,rows=60,blocked=new Uint8Array(cols*rows),start=[7,52],goal=[52,7],mode="obstacle",path=[],smoothPath=[],inflated=null,escapeSteps=0,pose=null,poseTimestamp=0,anchor=null,anchorSelection=null,anchorSessionId=null,anchorPending=false,anchorPrevRaw=null,anchorStableCount=0,streamSegment=0,source=null,robotArmed=false,hostConnected=false,navActive=false,commandInFlight=false,awaitingPoseAfter=0,simTimer=null,latestRaw=null,isLive=false,lastTargetKey="",targetRepeats=0,lastPlanCellKey="",lastPlanAt=0,turnStreak=0;
   let simulation=null,simTrail=[],simControls=[],freezeFeedback=false,weakFrameSince=0,anchorEditLocked=false;
   const navTelemetry=[];window.navTelemetry=navTelemetry;function trace(type,data={}){const e={t:Date.now(),type,...data};navTelemetry.push(e);if(navTelemetry.length>500)navTelemetry.shift();}
   const index=(x,y)=>y*cols+x, cellMeters=()=>cell;
@@ -126,11 +126,13 @@
     let origin=from;
     if(origin===undefined){
       if(isLive){
-        if(!pose||!latestRaw||Date.now()-poseTimestamp>=1000){path=[];smoothPath=[];el("pathLength").textContent="—";el("pathNodes").textContent="—";el("planMsg").textContent="等待健康且新鲜的雷达位姿，暂时无法规划。";el("startNav").disabled=true;draw();return {path:[],reason:el("planMsg").textContent};}
+        if(!pose||!latestRaw||Date.now()-poseTimestamp>=1000){path=[];smoothPath=[];escapeSteps=0;el("pathLength").textContent="—";el("pathNodes").textContent="—";el("planMsg").textContent="等待健康且新鲜的雷达位姿，暂时无法规划。";el("startNav").disabled=true;draw();return {path:[],reason:el("planMsg").textContent};}
         origin=currentGridCell();
       }else origin=start;
     }
-    const rCells=(bodyRadius()+cell*Math.SQRT2/2)/cell;const result=GridNav.astar(blocked,cols,rows,origin,goal,rCells);path=result.path;smoothPath=GridNav.smooth(path,result.walls,cols,rows);inflated=result.walls;trace("plan",{origin,goal,rawNodes:path.length,smoothNodes:smoothPath.length,reason:result.reason});draw();if(path.length){let d=0;for(let i=1;i<path.length;i++)d+=Math.hypot(path[i][0]-path[i-1][0],path[i][1]-path[i-1][1])*cell;el("pathLength").textContent=`${d.toFixed(2)} m`;el("pathNodes").textContent=`${path.length} → ${smoothPath.length}`;el("planMsg").textContent=result.reason;el("startNav").disabled=!(robotArmed&&isLive&&latestRaw&&latestRaw.quality_ok&&pose&&Date.now()-poseTimestamp<1000);}else{el("pathLength").textContent="—";el("pathNodes").textContent="—";el("planMsg").textContent=result.reason;el("startNav").disabled=true;}return result;
+    const rCells=(bodyRadius()+cell*Math.SQRT2/2)/cell;const result=GridNav.astar(blocked,cols,rows,origin,goal,rCells,{allowStartEscape:isLive});path=result.path;escapeSteps=result.escapeSteps||0;inflated=result.walls;
+    if(path.length){const safePath=escapeSteps?path.slice(escapeSteps):path;const smoothSafe=GridNav.smooth(safePath,result.walls,cols,rows);smoothPath=escapeSteps?path.slice(0,escapeSteps).concat(smoothSafe):smoothSafe;}else smoothPath=[];
+    trace("plan",{origin,goal,rawNodes:path.length,smoothNodes:smoothPath.length,escapeSteps,reason:result.reason});draw();if(path.length){let d=0;for(let i=1;i<path.length;i++)d+=Math.hypot(path[i][0]-path[i-1][0],path[i][1]-path[i-1][1])*cell;el("pathLength").textContent=`${d.toFixed(2)} m`;el("pathNodes").textContent=`${path.length} → ${smoothPath.length}`;el("planMsg").textContent=escapeSteps?"当前位置在障碍膨胀区内；路径先退出膨胀区，再继续避障。":result.reason;el("startNav").disabled=!(robotArmed&&isLive&&latestRaw&&latestRaw.quality_ok&&pose&&Date.now()-poseTimestamp<1000);}else{escapeSteps=0;el("pathLength").textContent="—";el("pathNodes").textContent="—";el("planMsg").textContent=result.reason;el("startNav").disabled=true;}return result;
   }
   el("plan").onclick=()=>plan();el("applySize").onclick=()=>{if(anchorEditsLocked()){log("本轮雷达会话已冻结地图；请先停止雷达再重置地图尺寸。");return;}dims();el("planMsg").textContent=`地图已重置为 ${mapW.toFixed(2)}×${mapH.toFixed(2)} m；请重新画障碍。`;};el("sampleMap").onclick=sample;
   function loadMapData(file){if(anchorEditsLocked()){log("本轮雷达会话已冻结地图；请先停止雷达再导入地图。");return false;}stopSimulation();if(file.version!==1||!file.map||!file.robot)throw Error("地图格式不支持");el("mapW").value=file.map.width_m;el("mapH").value=file.map.height_m;el("cell").value=file.map.cell_m;el("bodyL").value=file.robot.length_m;el("bodyW").value=file.robot.width_m;el("margin").value=file.robot.margin_m;el("heading").value=file.heading_deg;el("goalRadius").value=file.goal_radius_m;dims();if(file.map.blocked.length!==cols*rows)throw Error("地图栅格尺寸不匹配");blocked=Uint8Array.from(file.map.blocked);start=file.start;goal=file.goal;anchor=null;anchorSelection=null;anchorSessionId=null;latestRaw=null;plan();log(`已载入地图：${file.name||"本地地图"}`);return true;}
@@ -172,7 +174,7 @@
   el("safeCheck").onchange=()=>{if(!el("safeCheck").checked&&robotArmed)emergencyStop();};
   function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
   function toWorld(p){const q=cellCenter(p);return q;}
-  function nextWaypointFromCurrent(){for(let i=1;i<smoothPath.length;i++){const point=toWorld(smoothPath[i]);if(i===smoothPath.length-1||distance(pose,point)>=.18){const key=`${smoothPath[i][0].toFixed(2)},${smoothPath[i][1].toFixed(2)}`;if(key===lastTargetKey)targetRepeats++;else{lastTargetKey=key;targetRepeats=0;}if(targetRepeats>=3&&i+1<smoothPath.length){const next=toWorld(smoothPath[i+1]);trace("waypoint_skip",{from:key,to:`${smoothPath[i+1][0]},${smoothPath[i+1][1]}`});return next;}return point;}}return null;}
+  function nextWaypointFromCurrent(){if(escapeSteps>0)return smoothPath.length>1?toWorld(smoothPath[1]):null;for(let i=1;i<smoothPath.length;i++){const point=toWorld(smoothPath[i]);if(i===smoothPath.length-1||distance(pose,point)>=.18){const key=`${smoothPath[i][0].toFixed(2)},${smoothPath[i][1].toFixed(2)}`;if(key===lastTargetKey)targetRepeats++;else{lastTargetKey=key;targetRepeats=0;}if(targetRepeats>=3&&i+1<smoothPath.length){const next=toWorld(smoothPath[i+1]);trace("waypoint_skip",{from:key,to:`${smoothPath[i+1][0]},${smoothPath[i+1][1]}`});return next;}return point;}}return null;}
   function angleError(target){const desired=Math.atan2(target.x-pose.x,target.y-pose.y)*180/Math.PI;let e=desired-pose.h;while(e>180)e-=360;while(e< -180)e+=360;return e;}
   async function continuousUpdate(vx,yaw){commandInFlight=true;try{await post("/api/continuous",{vx,yaw,ttl:.80});awaitingPoseAfter=Date.now();trace("continuous_target",{vx,yaw,pose:pose&&{...pose},target:lastTargetKey});}catch(e){trace("continuous_fault",{error:e.message});log("连续控制停止："+e.message);stopNavigation("连续控制失败或反馈过期，已停车。");}finally{commandInFlight=false;if(navActive&&poseTimestamp>awaitingPoseAfter){awaitingPoseAfter=0;driveTick();}}}
   function driveTick(){
@@ -182,7 +184,7 @@
     const cur=currentGridCell(),cellKey=cur.join(","),now=Date.now();
     let result={path};
     if(cellKey!==lastPlanCellKey||now-lastPlanAt>800){result=plan(cur);lastPlanCellKey=cellKey;lastPlanAt=now;}
-    if(!result.path.length){stopNavigation("当前位置到终点无可行路线，已停止。");return;}
+    if(!result.path.length){stopNavigation(result.reason||"当前位置到终点无可行路线，已停止。");return;}
     const goalP=cellCenter(goal);
     if(distance(pose,goalP)<=Number(el("goalRadius").value)){stopNavigation("到达终点区域。");return;}
     const target=nextWaypointFromCurrent();

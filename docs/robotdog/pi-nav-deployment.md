@@ -96,6 +96,14 @@ mark a step passed unless it was performed on the target Pi with the robot.
    confirm the UI shows the resulting states. Do not repeat a run until the
    operator has rechecked the scene and setup.
 
+For the live inflation escape regression, only use a mapped pose that is
+inside the inflated clearance band while still in a raw-free map cell. Confirm
+the displayed route first exits that band, then remains outside it on the way
+to a goal outside the band. Stop the run if the route crosses a raw obstacle,
+the pose enters a raw obstacle cell, the goal is in the inflated band, or the
+planner reports no safe exit. Record whether escape and continued navigation
+worked; do not treat a simulator result as field acceptance.
+
 ### Acceptance record
 
 | Field | Record |
@@ -108,6 +116,7 @@ mark a step passed unless it was performed on the target Pi with the robot.
 | LiDAR start, fresh pose, stop and restart | Not yet run |
 | Scene / route / goal | Not yet run |
 | Supervised goal arrival and autonomous stop | Not yet run |
+| Live inflation escape regression | Not yet run |
 | Deviations / interventions / stop actions | Not yet run |
 | Journal or telemetry references / verdict | Not yet run |
 
