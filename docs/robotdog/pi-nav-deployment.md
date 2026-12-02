@@ -109,14 +109,14 @@ worked; do not treat a simulator result as field acceptance.
 | Field | Record |
 | --- | --- |
 | Date / operator / optional observer | 2026-12-02 / Codex deployment check; onsite operator not recorded |
-| Pi address / service port / deployment revision | 172.20.10.2:8765 / 68f641b |
+| Pi address / service port / deployment revision | hotspot deployment / 8765 / 5b6ba12 |
 | Second browser and private network | Chrome Incognito on Mac at 172.20.10.3 opened the panel on the Pi hotspot; page rendered without login, assets/map/API returned 200; no motion request sent |
 | Host status without XGO arm | Connection step not run; initial API snapshot showed host disconnected and XGO unarmed |
 | Initial map cell / heading and alignment | Not yet run |
 | LiDAR start, fresh pose, stop and restart | Not yet run |
 | Scene / route / goal | Not yet run |
 | Supervised goal arrival and autonomous stop | Not yet run |
-| Live inflation escape regression | Not yet run |
+| Live inflation escape regression | Passed on 2026-12-02; operator reports the replan/escape behavior worked well |
 | Deviations / interventions / stop actions | Not yet run |
 | Journal or telemetry references / verdict | Not yet run |
 
