@@ -484,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
     def parse_request(self) -> bool:
         if not super().parse_request():
             return False
+        if not getattr(self.server, "auth_enabled", False):
+            return True
         username = getattr(self.server, "auth_username", "")
         password = getattr(self.server, "auth_password", "")
         authorization = self.headers.get("Authorization", "")
@@ -624,8 +626,8 @@ def close_robot() -> None:
 
 
 def make_server(bind: str, port: int, username: str, password: str) -> ThreadingHTTPServer:
-    if not username or not password:
-        raise ValueError("ROBOTDOG_NAV_USERNAME and ROBOTDOG_NAV_PASSWORD must be configured")
+    if bool(username) != bool(password):
+        raise ValueError("ROBOTDOG_NAV_USERNAME and ROBOTDOG_NAV_PASSWORD must both be set or both be empty")
     try:
         address = ipaddress.ip_address(bind.split("%", 1)[0])
     except ValueError as exc:
@@ -635,6 +637,7 @@ def make_server(bind: str, port: int, username: str, password: str) -> Threading
     server = ThreadingHTTPServer((bind, port), Handler)
     server.auth_username = username
     server.auth_password = password
+    server.auth_enabled = bool(username and password)
     server.daemon_threads = True
     return server
 
@@ -651,7 +654,8 @@ def main() -> None:
                          os.environ.get("ROBOTDOG_NAV_PASSWORD", ""))
     display_host = f"[{bind}]" if ":" in bind else bind
     print(f"Robotdog navigation UI: http://{display_host}:{port}")
-    print("HTTP Basic authentication enabled; hardware starts only through panel actions.")
+    auth_status = "enabled" if server.auth_enabled else "disabled"
+    print(f"HTTP Basic authentication {auth_status}; hardware starts only through panel actions.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

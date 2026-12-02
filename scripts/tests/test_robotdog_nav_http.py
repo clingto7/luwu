@@ -85,7 +85,7 @@ class RobotDogNavHttpTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(response.read(), b'{"lidar": "idle", "robot_connected": false, "robot_armed": false}')
 
-    def test_server_requires_credentials_and_accepts_explicit_bind(self) -> None:
+    def test_server_requires_credentials_as_a_pair_and_accepts_explicit_bind(self) -> None:
         with self.assertRaises(ValueError):
             nav.make_server("127.0.0.1", 0, "", "secret")
         with self.assertRaises(ValueError):
@@ -99,6 +99,22 @@ class RobotDogNavHttpTests(unittest.TestCase):
             self.assertEqual(server.server_address[0], "127.0.0.1")
         finally:
             server.server_close()
+
+    def test_server_without_credentials_serves_page_and_api_without_auth_prompt(self) -> None:
+        server = nav.make_server("127.0.0.1", 0, "", "")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            for path in ("/", "/api/status"):
+                with self.subTest(path=path):
+                    with urlopen(base + path, timeout=2) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertGreater(len(response.read()), 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":

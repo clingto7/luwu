@@ -1,11 +1,14 @@
 # Pi navigation panel deployment
 
 The panel serves its page, JavaScript, sample map, API and SSE stream from one
-HTTP origin. It requires HTTP Basic credentials for every request; current
-browsers show their built-in credential prompt. Bind it to the Pi's address on
-the robot's private hotspot or explicitly selected private LAN. Do not bind it
-to a public interface. Basic authentication is not encrypted, so use only a
-trusted private network.
+HTTP origin. HTTP Basic authentication is optional. With both credential
+variables empty, browsers open the panel without a login prompt. On an isolated
+robot hotspot this is convenient, but every device connected to that hotspot
+can call the robot control APIs. Set both variables on a shared private LAN if
+you want a browser login prompt. Bind the service only to the Pi's robot
+hotspot or another explicitly selected private interface; never bind it to a
+public or wildcard address. HTTP is unencrypted, so use only a trusted private
+network either way.
 
 ## Install a reviewed revision
 
@@ -17,7 +20,8 @@ runtime and robot hardware dependencies already installed. The service runs as
 same-model installation uses a different account or device group.
 
 Create `/etc/robotdog-nav.env` from the tracked example, then set the Pi's
-private interface address and a unique password:
+private interface address. Leave both credential values empty to disable the
+browser login prompt, or set both to enable HTTP Basic authentication:
 
 ```sh
 sudo install -o root -g root -m 0600 deploy/robotdog-nav.env.example /etc/robotdog-nav.env
@@ -34,7 +38,8 @@ sudo systemctl status robotdog-nav.service
 ```
 
 Open `http://<pi-private-address>:8765/` from a browser connected to that
-private network, then enter the configured credentials. Check logs with
+private network. If credentials are configured, enter them when prompted.
+Check logs with
 `sudo journalctl -u robotdog-nav.service -f`. Port and bind address can be
 changed in `/etc/robotdog-nav.env`; restart the unit after edits.
 
@@ -51,9 +56,11 @@ mark a step passed unless it was performed on the target Pi with the robot.
 1. Record the deployment revision, Pi address, service port, browser/device,
    date, operator and optional observer. Confirm the browser is on the robot's trusted
    private network and open the page from a second client (not the Pi itself).
-2. Authenticate and confirm the page, map, status and live SSE updates load.
-   Record whether host, LiDAR, XGO arm and navigation state are shown as
-   separate statuses. Refresh the page and confirm the status recovers.
+2. Open the page without a login prompt when running on the dedicated hotspot,
+   then confirm the map, status and live SSE updates load. If Basic Auth is
+   enabled for a shared private LAN, authenticate first. Record whether host,
+   LiDAR, XGO arm and navigation state are shown as separate statuses. Refresh
+   the page and confirm the status recovers.
 3. Use **连接机器狗主机**. Confirm the host status reports service/device
    health while XGO remains **未设防**. Do not infer that XGO was initialized
    from host connectivity.
@@ -104,7 +111,8 @@ mark a step passed unless it was performed on the target Pi with the robot.
 | Deviations / interventions / stop actions | Not yet run |
 | Journal or telemetry references / verdict | Not yet run |
 
-For local development, set `ROBOTDOG_NAV_USERNAME`, `ROBOTDOG_NAV_PASSWORD`,
-and optionally `ROBOTDOG_NAV_BIND` / `ROBOTDOG_NAV_PORT` before running
-`python3 scripts/robotdog_nav_web.py`. The default bind is loopback. Missing
-credentials prevent startup.
+For local development, optionally set both `ROBOTDOG_NAV_USERNAME` and
+`ROBOTDOG_NAV_PASSWORD` to enable Basic Auth; leave both empty to disable it.
+Set `ROBOTDOG_NAV_BIND` / `ROBOTDOG_NAV_PORT` as needed before running
+`python3 scripts/robotdog_nav_web.py`. The default bind is loopback, and public
+or wildcard bind addresses are rejected.
