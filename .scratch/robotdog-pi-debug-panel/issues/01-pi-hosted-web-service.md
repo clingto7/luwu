@@ -1,4 +1,4 @@
-Status: ready-for-human
+Status: closed
 Category: enhancement
 Labels: wayfinder:map
 Parent: ../spec.md
