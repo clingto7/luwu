@@ -25,7 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "web/robotdog_nav/index.html"
 SAMPLE_MAP = ROOT / "web/robotdog_nav/maps/sample-3x3-one-obstacle.json"
 ODOM_SCRIPT = ROOT / "scripts/run_robotdog_odometry.py"
-BREEZY_PATH = "/home/pi/robotdog-breezyslam/python"
+BREEZY_PATH = os.environ.get(
+    "ROBOTDOG_BREEZY_PYTHON", str(ROOT / "third_party/BreezySLAM/python")
+)
 PORT = 8765
 PREFIX = "@@ODOM@@"
 MAX_MOTION_DURATION = 0.35

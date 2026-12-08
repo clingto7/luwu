@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Run LiDAR-only BreezySLAM on the robot; never opens motion control.
 
-Stream to the Pi after deploying the repository's vendored BreezySLAM build:
+After building the repository's vendored BreezySLAM extension on the Pi:
 
-    ssh -F robotdog.ssh.conf robotdog \
-      'PYTHONPATH=/home/pi/robotdog-breezyslam/python python3 -u - --duration 10' \
-      < scripts/run_robotdog_odometry.py
+    PYTHONPATH=third_party/BreezySLAM/python python3 \
+      scripts/run_robotdog_odometry.py --duration 10
 
 For supervised web navigation, ``--continuous`` runs until SIGTERM/SIGINT.
 

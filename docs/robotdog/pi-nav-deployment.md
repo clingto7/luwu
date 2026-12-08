@@ -12,10 +12,24 @@ network either way.
 
 ## Install a reviewed revision
 
-On the Mac, commit and review the source revision first. On the Pi, obtain that
-revision in `/opt/robotdog-nav` using the project's approved source transfer
-process; do not edit source files on the Pi. Ensure the Pi has the Python
-runtime and robot hardware dependencies already installed. The service runs as
+On the Pi, clone a reviewed release of this repository to `/opt/robotdog-nav`
+and build the bundled BreezySLAM Python extension for that Pi's Python version.
+The Luwu OS image must already provide `ydlidar` and `xgolib`; the build also
+requires its Python development headers and a C compiler. Keep source
+changes on the development Mac. A typical setup is:
+
+```sh
+sudo git clone https://github.com/clingto7/luwu.git /opt/robotdog-nav
+sudo chown -R luwu:luwu /opt/robotdog-nav
+cd /opt/robotdog-nav
+git rev-parse --short HEAD
+cd third_party/BreezySLAM/python
+python3 setup.py build_ext --inplace
+cd /opt/robotdog-nav
+PYTHONPATH=third_party/BreezySLAM/python python3 -c 'from breezyslam.algorithms import RMHC_SLAM; print("BreezySLAM OK")'
+```
+
+The service runs as
 `luwu` and joins `dialout` for serial device access; adjust the unit if another
 same-model installation uses a different account or device group.
 
@@ -112,13 +126,18 @@ worked; do not treat a simulator result as field acceptance.
 | Pi address / service port / deployment revision | hotspot deployment / 8765 / 5b6ba12 |
 | Second browser and private network | Chrome Incognito on Mac at 172.20.10.3 opened the panel on the Pi hotspot; page rendered without login, assets/map/API returned 200; no motion request sent |
 | Host status without XGO arm | Connection step not run; initial API snapshot showed host disconnected and XGO unarmed |
-| Initial map cell / heading and alignment | Not yet run |
-| LiDAR start, fresh pose, stop and restart | Not yet run |
-| Scene / route / goal | Not yet run |
-| Supervised goal arrival and autonomous stop | Not yet run |
+| Initial map cell / heading and alignment | Not recorded for the complete route report |
+| LiDAR start, fresh pose, stop and restart | Not recorded for the complete route report |
+| Scene / route / goal | Complete route to goal reported by operator; scene and route details not recorded |
+| Supervised goal arrival and autonomous stop | Operator later confirmed that a complete route reached the goal and stopped autonomously. Run date, scene, revision and telemetry were not supplied in that confirmation; retain those as unrecorded rather than infer them. |
 | Live inflation escape regression | Passed on 2026-12-02; operator reports the replan/escape behavior worked well |
-| Deviations / interventions / stop actions | Not yet run |
-| Journal or telemetry references / verdict | Not yet run |
+| Deviations / interventions / stop actions | Not recorded for the complete route report |
+| Journal or telemetry references / verdict | No logs supplied for the complete route report; operator-reported arrival and autonomous stop passed |
+
+The operator's later confirmation of goal arrival and autonomous stopping is
+recorded here as user-reported field evidence. The table still lacks the
+per-run measurements and logs required for a fully documented acceptance
+record; this does not mean the complete route was untested.
 
 For local development, optionally set both `ROBOTDOG_NAV_USERNAME` and
 `ROBOTDOG_NAV_PASSWORD` to enable Basic Auth; leave both empty to disable it.
