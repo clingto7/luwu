@@ -73,7 +73,7 @@ def ranges_mm(points: list[dict[str, float]]) -> tuple[list[int], int]:
 def configure_laser(ydlidar: object) -> object:
     laser = ydlidar.CYdLidar()
     options = (
-        (ydlidar.LidarPropSerialPort, "/dev/ttyUSB0"),
+        (ydlidar.LidarPropSerialPort, os.environ.get("ROBOTDOG_LIDAR_DEVICE", "/dev/ttyUSB0")),
         (ydlidar.LidarPropIgnoreArray, ""),
         (ydlidar.LidarPropSerialBaudrate, 230400),
         (ydlidar.LidarPropLidarType, ydlidar.TYPE_TRIANGLE),

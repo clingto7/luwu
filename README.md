@@ -10,6 +10,7 @@
 | 在机器狗 Pi 上部署网页 | [部署与验收步骤](docs/robotdog/pi-nav-deployment.md) |
 | 检查雷达 | `python3 scripts/read_robotdog_lidar.py --duration 2 --aggregate` |
 | 检查雷达里程计 | `PYTHONPATH=third_party/BreezySLAM/python python3 scripts/run_robotdog_odometry.py --duration 10` |
+| 对新机器一键验机 | `python3 scripts/check_robotdog_hardware.py --motion`（在 Pi 的交互终端运行） |
 | 查看硬件与实测记录 | [机器狗技术记录](docs/robotdog/README.md) |
 
 电脑上的页面可用于规划和仿真。雷达和真机控制需要在对应机器狗的 Pi 上运行；不要从电脑上的仿真结果推断该台机器狗已通过验收。仓库中的 `web/robotdog_nav/maps/sample-3x3-one-obstacle.json` 只是演示地图，使用真机前应按实际围墙、障碍及机身尺寸重新绘制、核对地图。
@@ -20,6 +21,9 @@
 2. 先确认雷达串口和 XGO 串口可用，再读取雷达扫描、启动里程计并检查位姿更新。页面的“连接机器狗主机”只检查设备；“连接并设防”才会初始化 XGO，初始化本身会发送复位动作。
 3. 输入与实物一致的地图，设置起点、朝向和目标，先在页面检查路径及安全距离。由现场人员准备停止控制并看护，再进行短距离真机试跑和完整路线验收。
 4. 逐台记录 Git 修订、场地、起点、路径、位姿、到点停车和异常情况。换设备或场地时重新执行验收。
+
+验机脚本会依次检查两个串口及依赖、雷达扫描、雷达里程计。加 `--motion` 后，在现场人员输入 `MOVE` 确认后执行两次短动作，并用里程计检查实际位移和转角。只检查传感器时不加 `--motion`。脚本末尾输出可复制留存的 `SUMMARY` JSON；这些短动作不能替代完整路线的现场验收。运行前关闭其他正在使用雷达或运控串口的程序。
+若新机器的串口名称不同，可设置 `ROBOTDOG_LIDAR_DEVICE` 和 `ROBOTDOG_XGO_DEVICE`；验机脚本与导航服务使用同样的变量。
 
 ## 代码位置
 

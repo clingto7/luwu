@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import signal
 import statistics
 import sys
@@ -52,7 +53,7 @@ def main() -> int:
         ydlidar.os_init()
         laser = ydlidar.CYdLidar()
         options = (
-            (ydlidar.LidarPropSerialPort, "/dev/ttyUSB0"),
+            (ydlidar.LidarPropSerialPort, os.environ.get("ROBOTDOG_LIDAR_DEVICE", "/dev/ttyUSB0")),
             (ydlidar.LidarPropIgnoreArray, ""),
             (ydlidar.LidarPropSerialBaudrate, 230400),
             # The bundled Luwu app and this device's working SDK path use

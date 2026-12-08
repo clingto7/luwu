@@ -29,6 +29,21 @@ cd /opt/robotdog-nav
 PYTHONPATH=third_party/BreezySLAM/python python3 -c 'from breezyslam.algorithms import RMHC_SLAM; print("BreezySLAM OK")'
 ```
 
+Before handing a new dog to a group, close any program using its serial ports
+and run the one-command hardware check from an interactive Pi terminal:
+
+```sh
+cd /opt/robotdog-nav
+python3 scripts/check_robotdog_hardware.py --motion
+```
+
+This checks LiDAR frames and odometry first. The short forward and turn probes
+begin only after the on-site operator enters `MOVE`; keep at least 1 m clear
+around the dog and be ready to stop it. The script prints a `SUMMARY` JSON
+record and exits nonzero if any check fails. Omit `--motion` for a sensor-only
+check. Over SSH, allocate a terminal with `ssh -t` so confirmation can be
+entered. This probe does not replace the field route acceptance below.
+
 The service runs as
 `luwu` and joins `dialout` for serial device access; adjust the unit if another
 same-model installation uses a different account or device group.
